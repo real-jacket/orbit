@@ -31,7 +31,7 @@ const (
 // while the page is still loading.
 const (
 	darkBackground  = "#111110"
-	lightBackground = "#faf8f5"
+	lightBackground = "#faf8f4"
 )
 
 // applyTheme sets the app appearance, remembers the choice when asked to,
@@ -52,8 +52,16 @@ func applyTheme(theme string, remember bool) {
 			saveTheme(theme)
 		}
 	}
+	syncThemeAppearance()
+}
+
+func syncThemeAppearance() {
+	theme := themeLight
+	if mygo.Theme.IsDark() {
+		theme = themeDark
+	}
 	setWindowBackground(windowBackground(theme))
-	pushFlyoutTheme(theme)
+	pushTheme(theme)
 }
 
 // windowBackground returns the background colour for a theme. Asking the system

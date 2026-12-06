@@ -270,18 +270,13 @@ func pushDoctorReport(requestID string, checks []map[string]any) {
 	evaluate("window.onNativeDoctorReport ? window.onNativeDoctorReport("+jsonOf(map[string]any{"requestId": requestID, "checks": checks})+") : undefined", true)
 }
 
-// pushFlyoutTheme tells the menu-bar panel which theme the main window chose.
-// The panel is usually hidden when that happens, so it cannot go through
-// evaluate, and a hidden popover's prefers-color-scheme is not something to
-// rely on: it gets the theme itself, "system" meaning follow the media query.
-func pushFlyoutTheme(theme string) {
-	if w := flyoutWindow.Load(); w != nil && !w.IsDestroyed() {
-		_, _ = w.Page().Eval("window.onNativeTheme ? window.onNativeTheme(" + jsonOf(theme) + ") : undefined")
-	}
+// pushTheme tells both pages the app's effective appearance, including a hidden panel.
+func pushTheme(theme string) {
+	evaluate("window.onNativeTheme ? window.onNativeTheme("+jsonOf(theme)+") : undefined", true)
 }
 
 // pushFlyoutLanguage tells the menu-bar panel which language the main window
-// chose, the way pushFlyoutTheme does: the panel is usually hidden, so it cannot
+// chose: the panel is usually hidden, so it cannot
 // go through evaluate.
 func pushFlyoutLanguage(lang string) {
 	if w := flyoutWindow.Load(); w != nil && !w.IsDestroyed() {

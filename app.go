@@ -190,6 +190,7 @@ func buildUI() {
 	// The page asks for a scan and for telemetry as soon as it loads, and the
 	// Swift app answered the same way once its web view finished loading.
 	mainWindow.Page().OnDidFinishLoad(func() {
+		syncThemeAppearance()
 		pushRealTelemetryNow()
 		pushRealSystemScanNow()
 		pushRuntimeStatus("", false)
@@ -197,6 +198,7 @@ func buildUI() {
 
 	// The page's first paint should already sit on the right background,
 	// which is why the theme is applied before the window is shown.
+	mygo.Theme.OnUpdated(syncThemeAppearance)
 	applyTheme(loadSavedTheme(), false)
 
 	mygo.App.SetMenu(buildApplicationMenu())
@@ -288,7 +290,7 @@ func ensureFlyout() (panel *mygo.Window, fresh bool) {
 		pushRealTelemetryNow()
 		pushCachedSystemScan(panel.Page())
 		pushCaffeinateState(currentCaffeinateActive())
-		pushFlyoutTheme(loadSavedTheme())
+		syncThemeAppearance()
 		pushFlyoutLanguage(language())
 	})
 	panel.OnClose(func(e *mygo.CloseEvent) {

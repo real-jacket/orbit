@@ -1447,6 +1447,46 @@ add('tray-memory-legend-swatch',compactTraySetup+`
   qaAssert(legend.length===4&&legend.every(item=>item.querySelector('i')),'every memory legend entry has a swatch');
   qaAssert(legend.at(-1).textContent==='剩余'&&legend.at(-1).querySelector('i').style.background.includes('--border-strong'),'the remaining swatch uses the empty track colour');
 `);
+for (const width of [880, 1380]) for (const theme of ['dark', 'light']) {
+  add('theme-system-'+theme+'-'+width, `
+    const button=document.getElementById('btnTheme');
+    for(let attempts=0;button.textContent!==t('跟随系统')&&attempts<3;attempts++)button.click();
+    const moduleContent=document.getElementById('moduleStage').firstElementChild;
+    __qa.actions=[];
+    const appearance=async theme=>{webkit.messageHandlers.moleNative.postMessage({action:'qaSetAppearance',theme});await new Promise(resolve=>setTimeout(resolve,200));};
+    await appearance('${theme === 'dark' ? 'light' : 'dark'}');
+    await appearance('${theme}');
+    qaAssert(matchMedia('(prefers-color-scheme: dark)').matches===${theme === 'dark'},'WebKit inherits the test app appearance');
+    qaAssert(STATE.theme==='${theme}'&&document.documentElement.dataset.theme==='${theme}','the system appearance updates the rendered page');
+    qaAssert(button.textContent===t('跟随系统')&&localStorage.getItem('orbit_theme')===null,'following the system stays selected without saving a resolved colour');
+    qaAssert(!__qa.actions.some(action=>action.action==='setTheme'),'appearance changes do not echo to the native bridge');
+    button.click();qaAssert(STATE.theme==='light'&&button.textContent===t('浅色模式'),'the first click selects light');
+    button.click();qaAssert(STATE.theme==='dark'&&button.textContent===t('深色模式'),'the second click selects dark');
+    button.click();qaAssert(STATE.theme==='${theme}'&&button.textContent===t('跟随系统'),'the third click restores the current system appearance');
+    qaAssert(document.getElementById('moduleStage').firstElementChild===moduleContent,'appearance changes preserve the current module content');
+    qaAssert(__qa.actions.filter(action=>action.action==='setTheme').at(-1).theme==='system','returning to system clears the native override');
+    I18N.setLang('${width === 880 ? 'en' : 'zh'}',false);
+    qaAssert(button.textContent===t('跟随系统')&&button.title===t('切换外观：跟随系统、浅色、深色'),'the current mode and tooltip follow the language');
+    qaAssert(getComputedStyle(document.body).backgroundColor==='${theme === 'dark' ? 'rgb(17, 17, 16)' : 'rgb(250, 248, 244)'}','the rendered background matches the effective theme');
+  `);
+  Object.assign(scenarios.at(-1),{width,height:width===880?620:860});
+}
+add('theme-manual-overrides-system', `
+  const button=document.getElementById('btnTheme');
+  for(let attempts=0;button.textContent!==t('跟随系统')&&attempts<3;attempts++)button.click();
+  button.click();
+  webkit.messageHandlers.moleNative.postMessage({action:'qaSetAppearance',theme:'dark'});
+  await new Promise(resolve=>setTimeout(resolve,200));
+  onNativeTheme('dark');
+  qaAssert(STATE.theme==='light'&&document.documentElement.dataset.theme==='light','an explicit light choice survives real WebKit and native appearance changes');
+  button.click();
+  webkit.messageHandlers.moleNative.postMessage({action:'qaSetAppearance',theme:'light'});
+  await new Promise(resolve=>setTimeout(resolve,200));
+  onNativeTheme('light');
+  qaAssert(STATE.theme==='dark'&&document.documentElement.dataset.theme==='dark','an explicit dark choice survives real WebKit and native appearance changes');
+  button.click();
+  qaAssert(STATE.theme==='light'&&localStorage.getItem('orbit_theme')===null,'returning to system immediately restores the inherited appearance');
+`);
 add('tray-follows-app-theme',compactTraySetup+`
   const original={theme:document.documentElement.dataset.theme,popover:window.isMenuBarPopover,render:window.renderMenuBarTrayContent};
   let renders=0;window.renderMenuBarTrayContent=()=>{renders++;original.render();};
@@ -1460,7 +1500,7 @@ add('tray-follows-app-theme',compactTraySetup+`
     onNativeTheme('system');
     qaAssert(document.documentElement.dataset.theme===(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'),'system falls back to the media query');
     window.isMenuBarPopover=false;renders=0;onNativeTheme('dark');
-    qaAssert(renders===0,'the main window ignores pushes meant for the popover');
+    qaAssert(STATE.theme==='dark'&&document.documentElement.dataset.theme==='dark','the main window follows native pushes while system mode is selected');
   }finally{window.renderMenuBarTrayContent=original.render;window.isMenuBarPopover=original.popover;onNativeTheme('system');document.documentElement.dataset.theme=original.theme;}
 `);
 add('tray-releases-focus-when-hidden',compactTraySetup+`

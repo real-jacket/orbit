@@ -2096,7 +2096,7 @@
 
       <div class="pref-grid">
         <div class="pref-btn" onclick="toggleLanguage()" id="btnLang">中 / EN</div>
-        <div class="pref-btn" onclick="toggleTheme()" id="btnTheme" data-i18n>浅色模式</div>
+        <div class="pref-btn" onclick="toggleTheme()" id="btnTheme" title="切换外观：跟随系统、浅色、深色" data-i18n data-i18n-attr="title">跟随系统</div>
         <div class="pref-btn" onclick="toggleTempUnit()" id="btnTemp">°C / °F</div>
       </div>
     </div>
@@ -7597,11 +7597,6 @@ function handleSearch(val) {
   if (STATE.module === 'analyze') restoreAnalysisSelection(analysisPath);
   renderModule();
 }
-window.toggleTheme = function() {
-  STATE.theme = STATE.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', STATE.theme);
-  document.getElementById('btnTheme').textContent = STATE.theme === 'dark' ? t('浅色模式') : t('深色模式');
-};
 function toggleLanguage() {
   I18N.setLang(I18N.lang === 'zh' ? 'en' : 'zh');   // onChange (below) redraws and tells Go
   showToast(t('已切换至简体中文界面'));              // the English entry reads "Switched to English"
@@ -8267,7 +8262,8 @@ document.addEventListener('keydown', (e) => {
 // States and preferences: loading / empty lists, Preview tag, system theme.
 // ---------------------------------------------------------------------------
 (function () {
-  const themeLabel = theme => (theme === 'dark' ? t('浅色模式') : t('深色模式'));
+  let themeMode = 'system';
+  const themeLabel = () => themeMode === 'system' ? t('跟随系统') : themeMode === 'dark' ? t('深色模式') : t('浅色模式');
   const hasBridge = () => !!nativePost();
   let scanning = false, scanTimer = null;
   const endScan = () => { scanning = false; STATE.scanRunning = false; clearTimeout(scanTimer); };
@@ -8364,7 +8360,7 @@ document.addEventListener('keydown', (e) => {
     const rescan = document.getElementById('btnRescanText');
     rescan.textContent = t('刷新扫描');
     const themeBtn = document.getElementById('btnTheme');
-    if (themeBtn && STATE.theme) themeBtn.textContent = themeLabel(STATE.theme);
+    if (themeBtn && STATE.theme) themeBtn.textContent = themeLabel();
     rescan.closest('button').disabled = scanning || pendingTrashRequests.size > 0;
     rescan.closest('button').classList.toggle('busy', scanning);
     rescan.closest('button').setAttribute('aria-busy', scanning ? 'true' : 'false');
@@ -8484,41 +8480,51 @@ document.addEventListener('keydown', (e) => {
     return prevDone.apply(this, arguments);
   };
 
-  // Theme: follow the system until the user picks one, then remember the choice.
+  // Theme: follow the system by default, with remembered light and dark overrides.
   const KEY = 'orbit_theme';
-  let saved = null;
   // The menu-bar popover never owns the choice: it follows the app (see onNativeTheme below), whatever localStorage holds.
-  try { saved = window.isMenuBarPopover ? null : localStorage.getItem(KEY); } catch (e) {}
+  try {
+    const saved = window.isMenuBarPopover ? null : localStorage.getItem(KEY);
+    if (saved === 'dark' || saved === 'light') themeMode = saved;
+  } catch (e) {}
   const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   function applyTheme(theme) {
     STATE.theme = theme;
     document.documentElement.setAttribute('data-theme', theme);
     const b = document.getElementById('btnTheme');
-    if (b) b.textContent = themeLabel(theme);
+    if (b) b.textContent = themeLabel();
   }
   // Tell AppKit, so window colour and system controls match. Not from the menu-bar popover.
   const postTheme = t => {
     if (window.isMenuBarPopover) return;
     sendNativeBridge({ action: 'setTheme', theme: t });
   };
-  if (saved === 'dark' || saved === 'light') applyTheme(saved);
-  else if (mq) applyTheme(mq.matches ? 'dark' : 'light');
-  postTheme(saved === 'dark' || saved === 'light' ? saved : 'system');
-  // Go pushes the app's theme to the popover, because a hidden popover cannot be trusted to track NSApp's appearance;
+  applyTheme(themeMode === 'system' ? mq && mq.matches ? 'dark' : 'light' : themeMode);
+  postTheme(themeMode);
+  // Go pushes the app's effective appearance to both pages, including a hidden popover;
   // 'system' (or nothing pushed) falls back to the media query.
   let pushedTheme = null;
-  const followApp = () => { applyTheme(pushedTheme || (mq && mq.matches ? 'dark' : 'light')); renderMenuBarTrayContent(); };
-  window.onNativeTheme = t => { pushedTheme = t === 'dark' || t === 'light' ? t : null; if (window.isMenuBarPopover) followApp(); };
+  const followApp = () => {
+    applyTheme(pushedTheme || (mq && mq.matches ? 'dark' : 'light'));
+    if (window.isMenuBarPopover) renderMenuBarTrayContent();
+  };
+  window.onNativeTheme = t => {
+    pushedTheme = t === 'dark' || t === 'light' ? t : null;
+    if (window.isMenuBarPopover || themeMode === 'system') followApp();
+  };
   if (mq && mq.addEventListener) mq.addEventListener('change', e => {
     if (window.isMenuBarPopover) followApp();
-    else if (!saved) { applyTheme(e.matches ? 'dark' : 'light'); postTheme('system'); renderModule(); }
+    else if (themeMode === 'system') applyTheme(e.matches ? 'dark' : 'light');
   });
-  const prevToggle = window.toggleTheme;
   window.toggleTheme = function () {
-    prevToggle.apply(this, arguments);
-    saved = STATE.theme;
-    try { localStorage.setItem(KEY, saved); } catch (e) {}
-    postTheme(saved);
+    if (window.isMenuBarPopover) return;
+    themeMode = themeMode === 'system' ? 'light' : themeMode === 'light' ? 'dark' : 'system';
+    try {
+      if (themeMode === 'system') localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, themeMode);
+    } catch (e) {}
+    applyTheme(themeMode === 'system' ? mq && mq.matches ? 'dark' : 'light' : themeMode);
+    postTheme(themeMode);
   };
 
   // Language: the page owns the choice (localStorage orbit_lang, else the system language) and tells Go,
@@ -8533,7 +8539,7 @@ document.addEventListener('keydown', (e) => {
   window.onNativeLanguage = lang => { if (window.isMenuBarPopover) I18N.setLang(lang, false); };
   I18N.onChange(() => {
     const btnTheme = document.getElementById('btnTheme');
-    if (btnTheme && STATE.theme) btnTheme.textContent = themeLabel(STATE.theme);
+    if (btnTheme && STATE.theme) btnTheme.textContent = themeLabel();
     updateSidebarBadges();
     updateLivePill();
     renderRuntimeBanner();

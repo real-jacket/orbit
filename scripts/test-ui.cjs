@@ -896,4 +896,59 @@ assert.deepEqual([view.STATE.module, view.STATE.appSort, view.STATE.analyzeSort,
 view.window.isMenuBarPopover = true; view.store.orbit_view = JSON.stringify({ module: 'history' });
 vm.runInContext('restoreView()', view);
 assert.equal(view.STATE.module, 'status', 'the menu bar popover never restores the main window module');
-console.log('UI regression checks passed: frozen selections, protected AI paths, scoped scan receipts, real treemap areas and dual-theme contrast; inline JavaScript parses.');
+const themeHeaderStart = script.indexOf("  let themeMode = 'system';");
+const themeHeader = script.slice(themeHeaderStart, script.indexOf('  const hasBridge =', themeHeaderStart));
+const themeStart = script.indexOf("  const KEY = 'orbit_theme';");
+const themeScript = themeHeader + script.slice(themeStart, script.indexOf('  // Language:', themeStart));
+assert.ok(themeHeaderStart >= 0 && themeStart >= 0, 'theme preferences are covered');
+function freshTheme(storedTheme, systemDark, popover = false) {
+  const store = { orbit_lang: 'zh' };
+  if (storedTheme != null) store.orbit_theme = storedTheme;
+  const actions = [], listeners = [], button = { textContent: '' };
+  const media = { matches: systemDark, addEventListener(event, listener) { listeners.push(listener); } };
+  const target = vm.createContext({ STATE: { theme: 'dark' }, isMenuBarPopover: popover,
+    matchMedia: () => media, sendNativeBridge: action => actions.push(action), renderModule() {}, renderMenuBarTrayContent() {} });
+  target.window = target;
+  target.document = { documentElement: { setAttribute() {} }, getElementById: () => button };
+  target.localStorage = { getItem: key => store[key] ?? null, setItem: (key, value) => { store[key] = value; }, removeItem: key => { delete store[key]; } };
+  vm.runInContext(themeScript, target);
+  return { target, store, actions, button, changeSystem(dark) { media.matches = dark; listeners.forEach(listener => listener({ matches: dark })); } };
+}
+for (const systemDark of [false, true]) {
+  const theme = freshTheme(null, systemDark);
+  assert.equal(theme.target.STATE.theme, systemDark ? 'dark' : 'light', 'a new install follows the system');
+  assert.equal(theme.button.textContent, '跟随系统');
+  theme.changeSystem(!systemDark);
+  assert.equal(theme.target.STATE.theme, systemDark ? 'light' : 'dark', 'system changes update the page');
+  assert.equal(theme.actions.length, 1, 'appearance notifications do not echo back through the bridge');
+  theme.target.toggleTheme();
+  assert.equal(theme.store.orbit_theme, 'light');
+  assert.equal(theme.button.textContent, '浅色模式');
+  theme.changeSystem(true);
+  theme.target.onNativeTheme('dark');
+  assert.equal(theme.target.STATE.theme, 'light', 'an explicit light choice survives system and native notifications');
+  theme.target.toggleTheme();
+  assert.equal(theme.store.orbit_theme, 'dark');
+  assert.equal(theme.button.textContent, '深色模式');
+  assert.equal(freshTheme(theme.store.orbit_theme, false).target.STATE.theme, 'dark', 'a relaunch preserves a manual choice');
+  theme.target.toggleTheme();
+  assert.equal(theme.store.orbit_theme, undefined, 'returning to system clears the override');
+  assert.equal(theme.store.orbit_lang, 'zh', 'theme changes preserve the language preference');
+  assert.equal(theme.button.textContent, '跟随系统');
+  assert.equal(theme.actions.at(-1).theme, 'system', 'the native appearance override is cleared too');
+  theme.target.onNativeTheme('light');
+  assert.equal(theme.target.STATE.theme, 'light', 'native system changes reach the main page');
+  assert.equal(theme.actions.length, 4, 'native pushes do not persist a resolved system theme');
+}
+for (const storedTheme of ['system', 'invalid']) {
+  const theme = freshTheme(storedTheme, false);
+  theme.changeSystem(true);
+  assert.equal(theme.target.STATE.theme, 'dark', 'non-override stored values still follow the system');
+}
+const popoverTheme = freshTheme('dark', false, true);
+popoverTheme.target.onNativeTheme('dark');
+assert.equal(popoverTheme.target.STATE.theme, 'dark', 'the popover follows the pushed appearance even when its media query is stale');
+popoverTheme.target.toggleTheme();
+assert.equal(popoverTheme.actions.length, 0, 'the popover cannot change the native theme');
+assert.equal(popoverTheme.store.orbit_theme, 'dark', 'the popover cannot overwrite the main window preference');
+console.log('UI regression checks passed: frozen selections, protected AI paths, scoped scan receipts, real treemap areas, system appearance and dual-theme contrast; inline JavaScript parses.');

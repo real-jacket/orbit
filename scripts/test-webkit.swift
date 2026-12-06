@@ -36,7 +36,11 @@ final class Suite: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         web.navigationDelegate = self
         web.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
     }
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let payload = message.body as? [String: Any], payload["action"] as? String == "qaSetAppearance",
+              let theme = payload["theme"] as? String, ["system", "light", "dark"].contains(theme) else { return }
+        NSApp.appearance = theme == "system" ? nil : NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         web.evaluateJavaScript(setup + ";null") { _, error in
             if let error = error { print(error); exit(1) }

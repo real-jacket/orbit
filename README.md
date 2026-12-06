@@ -99,7 +99,7 @@ orbit inspects what is taking up disk space on your Mac and helps you reclaim it
 - **Menu bar background mode** — Closing the main window (`⌘W`) or quitting from the Dock (`⌘Q`) hides the window and Dock icon while keeping orbit running quietly in the menu bar. Click the tray icon to reopen anytime, or choose **Quit** in the popover / `⌘⌥Q` to exit completely.
 - **Actionable System Check** — Summarizes Full Disk Access, thermal state, memory pressure, disk headroom, battery health, and SIP in a top verdict card with abnormal items surfaced first and direct one-click actions (jump to Deep Clean / Disk Analyzer, open macOS Privacy settings, release file cache, or inspect top processes).
 - **Path & Safety Inspector** — Every category expands to individual subpaths with sizes, rebuild-cost notes, one-click Finder reveal, and direct whitelist exclusion.
-- **Bilingual & Dual Theme** — Instant Chinese / English switching and Dark / Light themes in the sidebar; respects reduced motion.
+- **Bilingual & System Appearance** — Instant Chinese / English switching; the sidebar appearance button cycles through System, Light and Dark. System mode follows macOS automatically, including the menu bar panel; respects reduced motion.
 
 ---
 

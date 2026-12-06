@@ -823,6 +823,8 @@ I18N.add({
   "页面加载失败": "Page failed to load",
   "浅色模式": "Light mode",
   "深色模式": "Dark mode",
+  "跟随系统": "System",
+  "切换外观：跟随系统、浅色、深色": "Switch appearance: System, Light, Dark",
   "切换温度单位，当前 {unit}": "Switch temperature unit, currently {unit}",
   "匹配到的模块与操作 ({n} 项 · ↑↓ 选择，回车打开)": "Matching modules and actions ({n} · ↑↓ to select, Return to open)",
   "已选 {n} 项，共 {paths} 个路径，约 {size}。只处理下列路径，确认前不会删除。受保护路径仍由系统再次检查。": "Selected {n} {n|item|items} across {paths} {paths|path|paths}, about {size}. Only the paths listed below are processed, and nothing is deleted before you confirm. Protected paths are checked again by the system.",
