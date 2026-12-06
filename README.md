@@ -131,7 +131,7 @@ make dev            # Live-reload dev server (rebuilds on index.html or Go edits
 make app            # Package orbit.app + .dmg under build/<goos>-<goarch>/
 make app-nodmg      # Package orbit.app only
 make check          # Run go vet, Go unit tests, and Node UI/i18n regression checks
-make test-ui-webkit # Run 587 isolated macOS WebKit layout, theme & interaction checks
+make test-ui-webkit # Run 600 isolated macOS WebKit layout, theme & interaction checks
 make mole-sync      # Diff ported cleanup rules against upstream tw93/mole
 make doctor         # Verify local Go / MyGo / packaging toolchain
 ```
@@ -153,7 +153,7 @@ make doctor         # Verify local Go / MyGo / packaging toolchain
 
 ## CI & Releases
 
-- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))** runs on a single `macos-latest` runner per push/PR: `gofmt`, `go vet`, `mygo generate` freshness check (`mygo.ts`), `go test`, `-race` tests, all Node regression & i18n checks (`test-ui.cjs`, `test-run.cjs`, `test-i18n.cjs`, `test-i18n-go.cjs`), the full 587-scenario `make test-ui-webkit` suite, and `.app` bundle layout/icon verification.
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))** runs on a single `macos-latest` runner per push/PR: `gofmt`, `go vet`, `mygo generate` freshness check (`mygo.ts`), `go test`, `-race` tests, all Node regression & i18n checks (`test-ui.cjs`, `test-run.cjs`, `test-i18n.cjs`, `test-i18n-go.cjs`), the full 600-scenario `make test-ui-webkit` suite, and `.app` bundle layout/icon verification.
 - **Releases ([`.github/workflows/release.yml`](.github/workflows/release.yml))** are driven automatically from `main` via `workflow_run` **after CI succeeds**:
   1. Bump the version with `make set-version VERSION=x.y.z` and add a matching `## x.y.z` section in [`CHANGELOG.md`](CHANGELOG.md).
   2. Once CI passes on `main`, a fast `ubuntu-latest` gate checks whether `v<version>` is already published and validates `CHANGELOG.md`.

@@ -131,7 +131,7 @@ make dev            # 启动热重载开发模式
 make app            # 打包 orbit.app 与 .dmg 到 build/<goos>-<goarch>/
 make app-nodmg      # 仅打包 orbit.app
 make check          # 执行 go vet、Go 单元测试及前端/多语言回归检查
-make test-ui-webkit # 运行全量 587 项 macOS WebKit 布局与交互回归测试
+make test-ui-webkit # 运行全量 600 项 macOS WebKit 布局与交互回归测试
 make mole-sync      # 对比上游 tw93/mole 规则变动
 make doctor         # 检查本地 Go / MyGo 打包环境
 ```
@@ -140,7 +140,7 @@ make doctor         # 检查本地 Go / MyGo 打包环境
 
 ## CI 与自动发版
 
-- **CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：每次推送或 PR 在单台 `macos-latest` 上完整运行 `gofmt`、`go vet`、`mygo generate` 一致性校验、Go 单元与 `-race` 测试、全部前端与多语言回归、587 项 WebKit 检查以及 `.app` 打包校验。
+- **CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：每次推送或 PR 在单台 `macos-latest` 上完整运行 `gofmt`、`go vet`、`mygo generate` 一致性校验、Go 单元与 `-race` 测试、全部前端与多语言回归、600 项 WebKit 检查以及 `.app` 打包校验。
 - **自动发版（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：在 `main` 分支 CI 通过后自动串联触发（`workflow_run`），先在 `ubuntu-latest` 上快速校验版本号与 [`CHANGELOG.md`](CHANGELOG.md)，仅当存在未发布的新版本时才申请 `macos-latest` 构建签名通用包、校验产物并发布 GitHub Release。
 
 更多架构、权限边界、WebKit 验证与上游对照细节请查看英文版 [README.md](README.md) 及 [`docs/`](docs/) 目录。
