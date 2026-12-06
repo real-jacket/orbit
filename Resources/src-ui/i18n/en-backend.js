@@ -824,7 +824,7 @@
 
   D["模拟器设备没有关机或状态无法确认，保持原状"] = "The simulator device isn't shut down or its state can't be confirmed; left as is";
   D["iOS 模拟器"] = "iOS Simulator";
-  D["Volta 下载的 Node、npm 与 Yarn 安装包，已解包的版本不受影响；清理后安装新版本时需要重新下载，请确认"] = "Node, npm and Yarn installers downloaded by Volta; unpacked versions are unaffected. After cleanup, installing a new version downloads it again. Please confirm";
+  D["Volta 下载的 Node、npm、Yarn 与 pnpm 安装包，已解包的版本和版本标记保持原状；清理后安装新版本时需要重新下载，请确认"] = "Node, npm, Yarn and pnpm installers downloaded by Volta; unpacked versions and version markers are left as is. After cleanup, installing a new version downloads it again. Please confirm";
   D["Gradle Wrapper 下载的 Gradle 发行版，清理后下次构建需要重新下载，请确认"] = "Gradle distributions downloaded by the Gradle Wrapper; the next build downloads them again after cleanup. Please confirm";
   D["已关机模拟器设备的诊断日志与系统缓存，下次启动该设备时会重新生成"] = "Diagnostic logs and system caches of a shut-down simulator device; regenerated the next time the device boots";
   D["已关机模拟器设备下载的系统资产（如 Siri 模型），清理后下次启动该设备会重新下载，体积可能很大，请确认"] = "System assets downloaded by a shut-down simulator device (such as Siri models); the device downloads them again on its next boot, which can be large. Please confirm";

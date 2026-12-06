@@ -90,6 +90,31 @@ func TestMoleRulesTiersAndInvariants(t *testing.T) {
 	}
 }
 
+func TestVoltaInventoryCleanupOnlyOffersDownloadedArchives(t *testing.T) {
+	s := moleTestScanner(t, "/usr/bin/idle\n")
+	archives := []string{
+		".volta/tools/inventory/node/node-v24.14.0-darwin-arm64.tar.gz",
+		".volta/tools/inventory/npm/npm-11.1.0.tgz",
+		".volta/tools/inventory/yarn/yarn-v1.22.19.tar.gz",
+		".volta/tools/inventory/pnpm/pnpm-10.32.1.tgz",
+	}
+	for _, archive := range archives {
+		writeFile(t, filepath.Join(s.home, archive), strings.Repeat("x", 4096))
+	}
+	marker := ".volta/tools/inventory/node/node-v24.14.0-npm"
+	writeFile(t, filepath.Join(s.home, marker), "11.9.0")
+
+	items, _ := moleSubpaths(t, s)
+	for _, archive := range archives {
+		if item := items["~/"+archive]; item == nil || item["tier"] != "review" {
+			t.Errorf("Volta archive %s: %v", archive, item)
+		}
+	}
+	if item := items["~/"+marker]; item != nil {
+		t.Fatalf("Volta's bundled npm version marker must stay: %v", item)
+	}
+}
+
 func TestMoleRulesRespectWhitelistAndRunningOwners(t *testing.T) {
 	s := moleTestScanner(t, "/Applications/Discord.app/Contents/MacOS/Discord\n")
 	cache := filepath.Join(s.home, "Library/Application Support/discord/Cache")

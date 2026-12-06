@@ -215,7 +215,11 @@ var moleGroups = append([]moleGroup{
 			// shortcut: version manager caches are not Mole rules; they were found by hand in a storage audit, drop if the reasons prove wrong.
 			[]moleRule{
 				sf("Go (GVM)", "pkg", ".gvm/pkgsets/*/global/pkg/mod/cache/download").by("go"),
-				rv("Volta 下载的 Node、npm 与 Yarn 安装包，已解包的版本不受影响；清理后安装新版本时需要重新下载，请确认", ".volta/tools/inventory/*"),
+				rv("Volta 下载的 Node、npm、Yarn 与 pnpm 安装包，已解包的版本和版本标记保持原状；清理后安装新版本时需要重新下载，请确认",
+					".volta/tools/inventory/node/node-v*.tar.gz",
+					".volta/tools/inventory/npm/npm-*.tgz",
+					".volta/tools/inventory/yarn/yarn-v*.tar.gz",
+					".volta/tools/inventory/pnpm/pnpm-*.tgz"),
 				rv("Gradle Wrapper 下载的 Gradle 发行版，清理后下次构建需要重新下载，请确认", ".gradle/wrapper/dists").tool("gradle"),
 			},
 			[]moleRule{
