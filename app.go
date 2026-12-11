@@ -128,9 +128,11 @@ func run() {
 	// the Go form of applicationShouldHandleReopen.
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if hasVisibleWindows {
+			requestExternalChangeScan()
 			return
 		}
 		showMainWindow("")
+		requestExternalChangeScan()
 	})
 
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -158,6 +160,7 @@ func buildUI() {
 	fillBuildInfo()
 	initLanguage()
 	createTray()
+	startExternalChangeWatch()
 
 	// Main window. The Swift app used a full-size content view with a
 	// transparent, hidden title bar, which TitleBarHidden is in MyGo, and

@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/mymoles/mole-studio/internal/analyze"
@@ -327,9 +328,10 @@ func pushPurgeRootsChanged(action, path string, roots scanner.PurgeRoots, err er
 // packages and the clean groups, then sends the whole payload to the page.
 var systemScanQueue struct {
 	sync.Mutex
-	running    bool
-	again      bool
-	lastScript string
+	running     bool
+	again       bool
+	lastScript  string
+	lastStarted time.Time
 }
 
 func pushCachedSystemScan(page *mygo.Page) {
@@ -349,7 +351,21 @@ func queueSystemScan() bool {
 		return false
 	}
 	systemScanQueue.running = true
+	systemScanQueue.lastStarted = time.Now()
 	return true
+}
+
+// requestExternalChangeScan refreshes the scan after a change made outside
+// Orbit. A scan already running, or one that just started, is left alone so
+// a burst of file events and Orbit's own post-trash rescan stay one scan.
+func requestExternalChangeScan() {
+	systemScanQueue.Lock()
+	skip := systemScanQueue.running || systemScanQueue.again ||
+		!systemScanQueue.lastStarted.IsZero() && time.Since(systemScanQueue.lastStarted) < 5*time.Second
+	systemScanQueue.Unlock()
+	if !skip {
+		pushRealSystemScanNow()
+	}
 }
 
 func nextSystemScan() bool {
