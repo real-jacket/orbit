@@ -191,6 +191,22 @@ func TestAdditionalAgentSessionAndModelDataStayProtected(t *testing.T) {
 	}
 }
 
+func TestAIToolUninstalledUsesTheSameLauncherFoldersAsProtection(t *testing.T) {
+	scanner := &Scanner{home: fixtureHome(t), appDirs: []string{t.TempDir()}}
+	t.Setenv("PATH", t.TempDir())
+	launcher := filepath.Join(scanner.home, ".opencode/bin/opencode")
+	writeFile(t, launcher, "launcher")
+	if scanner.aiToolUninstalled("OpenCode") {
+		t.Fatal("a launcher under .opencode/bin must count as installed")
+	}
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if !scanner.aiToolUninstalled("OpenCode") {
+		t.Fatal("OpenCode must be uninstalled once its launcher is gone")
+	}
+}
+
 func TestAIDataExceptionsKeepWhitelistAndAliasProtection(t *testing.T) {
 	home := fixtureHome(t)
 	cache := fixtureDir(t, home, "Library/Application Support/Claude/GPUCache", 4096)

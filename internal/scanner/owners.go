@@ -60,6 +60,26 @@ var personalOwners = map[string]personalOwner{
 	globalStorageRule("github.copilot-chat"):        {tool: "GitHub Copilot Chat", exts: []string{"github.copilot-chat"}},
 }
 
+// personalOwnerForTool merges every launcher rule already used to protect a
+// tool's data, so "installed" and "protected" cannot disagree.
+func personalOwnerForTool(tool string) (personalOwner, bool) {
+	var merged personalOwner
+	found := false
+	for _, owner := range personalOwners {
+		if owner.tool != tool {
+			continue
+		}
+		found = true
+		merged.tool = tool
+		merged.apps = append(merged.apps, owner.apps...)
+		merged.ids = append(merged.ids, owner.ids...)
+		merged.cmds = append(merged.cmds, owner.cmds...)
+		merged.bins = append(merged.bins, owner.bins...)
+		merged.exts = append(merged.exts, owner.exts...)
+	}
+	return merged, found
+}
+
 func globalStorageRule(extension string) string {
 	return "Library/Application Support/Code/User/globalStorage/" + extension
 }

@@ -440,5 +440,9 @@ func (s *Scanner) aiToolUninstalled(tool string) bool {
 			return false
 		}
 	}
-	return s.ownerAbsent(personalOwner{apps: spec.apps, cmds: spec.commands}, nil)
+	owner := personalOwner{apps: spec.apps, cmds: spec.commands}
+	if known, ok := personalOwnerForTool(tool); ok {
+		owner = known
+	}
+	return s.ownerAbsent(owner, nil)
 }
