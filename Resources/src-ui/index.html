@@ -2768,7 +2768,7 @@ function restoreView() {
 // 失败标记只描述上一次操作；重启后以新的扫描为准，旧构建留下的失败原因（如过时的权限提示）不再一直挂在行上。
 function dropSavedFailures(state) {
   ['cleanGroups', 'aiMoonBands', 'appsList', 'orphanLeftoversList', 'largeFiles', 'purgeItems', 'installerFiles']
-    .forEach(k => state[k].forEach(row => { if (row && typeof row === 'object') { row.failed = false; row.failedReason = ''; } }));
+    .forEach(k => state[k].forEach(row => { if (row && typeof row === 'object') { row.failed = false; row.failedReason = ''; row.skipped = false; row.skippedReason = ''; } }));
 }
 
 function persistState() {
@@ -2944,7 +2944,7 @@ function dropMovedFromLists(moved) {
     });
   });
   ['purgeItems', 'installerFiles'].forEach(key => (STATE[key] || []).forEach(row => {
-    if (hit(row.path) || (row.subpaths || []).some(sp => hit(sp.path))) { if (!row.cleaned) row.origSizeGb = row.sizeGb; row.sizeGb = 0; row.checked = false; row.cleaned = true; row.failed = false; }
+    if (hit(row.path) || (row.subpaths || []).some(sp => hit(sp.path))) { if (!row.cleaned) row.origSizeGb = row.sizeGb; row.sizeGb = 0; row.checked = false; row.cleaned = true; row.failed = false; row.skipped = false; row.skippedReason = ''; }
   }));
   STATE.largeFiles = (STATE.largeFiles || []).filter(row => !hit(row.path));
 }
@@ -3059,10 +3059,11 @@ function resolveTrash(res) {
     : [];
   const movedSet = new Set(movedRaw.concat(Array.isArray(res.movedPaths) ? res.movedPaths : []).filter(Boolean).map(normalizeComparePath));
   const failedByPath = new Map();
+  const skippedByPath = new Map();
   (Array.isArray(res.failed) ? res.failed : []).forEach(f => { if (f && f.path) failedByPath.set(String(f.path), String(f.error || '移入废纸篓失败')); });
-  (Array.isArray(res.skipped) ? res.skipped : []).forEach(s => { if (s && s.path) failedByPath.set(String(s.path), '已跳过：' + String(s.reason || '受保护')); });
+  (Array.isArray(res.skipped) ? res.skipped : []).forEach(s => { if (s && s.path) skippedByPath.set(String(s.path), String(s.reason || '受保护或正在使用')); });
 
-  const movedEntries = [], failedEntries = [], failedPaths = [];
+  const movedEntries = [], failedEntries = [], failedPaths = [], skippedPaths = [];
   pending.entries.forEach(entry => {
     const okPaths = entry.paths.filter(p => movedSet.has(normalizeComparePath(p)));
     if (okPaths.length) {
@@ -3073,10 +3074,20 @@ function resolveTrash(res) {
     }
     const missing = entry.paths.filter(p => !movedSet.has(normalizeComparePath(p)));
     if (!missing.length) return;
-    const failed = missing.map(p => ({ path: String(p), error: failedByPath.get(String(p)) || (res.timedOut ? '系统未在 45 秒内返回回执' : '未移入废纸篓') }));
+    const failed = [], skipped = [];
+    missing.forEach(p => {
+      const key = String(p);
+      if (skippedByPath.has(key)) skipped.push({ path: key, reason: skippedByPath.get(key) });
+      else failed.push({ path: key, error: failedByPath.get(key) || (res.timedOut ? '系统未在 45 秒内返回回执' : '未移入废纸篓') });
+    });
     entry.failedPaths = failed;
+    entry.skippedPaths = skipped;
+    entry.failed = failed.length > 0;
+    entry.skipped = skipped.length > 0;
     failedPaths.push(...failed);
-    try { if (typeof entry.onFail === 'function') entry.onFail(failed); } catch (e) {}
+    skippedPaths.push(...skipped);
+    if (failed.length) { try { if (typeof entry.onFail === 'function') entry.onFail(failed); } catch (e) {} }
+    if (skipped.length && !failed.length) markItemSkipped(entry.entity, skipped);
     failedEntries.push(entry);
   });
 
@@ -3091,6 +3102,14 @@ function resolveTrash(res) {
       STATE.collected.push({ path: shown, name: shown.split('/').filter(Boolean).slice(-1)[0] || shown, sizeGb: 0, isDir: false, failed: true, error: f.error });
     }
   });
+  skippedPaths.forEach(s => {
+    const shown = displayPath(s.path);
+    const hit = STATE.collected.find(c => c.path === shown);
+    if (hit) { if (!hit.failed) { hit.skipped = true; hit.skipReason = s.reason; } }
+    else if (basketOnFail) {
+      STATE.collected.push({ path: shown, name: shown.split('/').filter(Boolean).slice(-1)[0] || shown, sizeGb: 0, isDir: false, skipped: true, skipReason: s.reason });
+    }
+  });
 
   if (typeof pending.options.onDone === 'function') pending.options.onDone(movedEntries, failedEntries, res);
   pruneCleanedRows();   // 回执一到就让列表、合计、侧栏徽标按「剩下的」重算，不等重扫
@@ -3103,15 +3122,22 @@ function resolveTrash(res) {
   }
 
   const total = pending.requested;
-  const okCount = (typeof res.movedCount === 'number') ? res.movedCount : (total - failedPaths.length);
+  const failedCount = failedPaths.length, skippedCount = skippedPaths.length;
+  const okCount = (typeof res.movedCount === 'number') ? res.movedCount : (total - failedCount - skippedCount);
   const okMb = movedEntries.reduce((n, e) => n + (Number(e.sizeGb) || 0), 0);
   const opTitle = pending.options.title ? t(pending.options.title) : t('操作');
-  if (!failedPaths.length) {
+  if (!failedCount && !skippedCount) {
     showToast(t('{title}完成：{n} 个路径已移入废纸篓{size}{note}', { title: opTitle, n: okCount, size: okMb > 0 ? t('（约 {size}）', { size: fmtDiskSizeGb(okMb) }) : '', note: res.restoreError ? t('；未能保存还原清单，请在访达检查废纸篓') : '' }));
+  } else if (okCount > 0 && failedCount && skippedCount) {
+    showToast(t('{title}部分成功：{ok} 个已移入废纸篓，{failed} 个失败、{skipped} 个已跳过（{error}），未完成项已保留在列表中', { title: opTitle, ok: okCount, failed: failedCount, skipped: skippedCount, error: failedPaths[0].error }));
+  } else if (okCount > 0 && failedCount) {
+    showToast(t('{title}部分成功：{ok} 个已移入废纸篓，{failed} 个失败（{error}），失败项已保留在列表中', { title: opTitle, ok: okCount, failed: failedCount, error: failedPaths[0].error }));
   } else if (okCount > 0) {
-    showToast(t('{title}部分成功：{ok} 个已移入废纸篓，{failed} 个失败（{error}），失败项已保留在列表中', { title: opTitle, ok: okCount, failed: failedPaths.length, error: failedPaths[0].error }));
+    showToast(t('{title}部分成功：{ok} 个已移入废纸篓，{skipped} 个已跳过（{error}），跳过项已保留在列表中', { title: opTitle, ok: okCount, skipped: skippedCount, error: skippedPaths[0].reason }));
+  } else if (failedCount) {
+    showToast(t('{title}失败：{n} 个路径都未能移入废纸篓（{error}）', { title: opTitle, n: failedCount, error: failedPaths[0].error }));
   } else {
-    showToast(t('{title}失败：{n} 个路径都未能移入废纸篓（{error}）', { title: opTitle, n: failedPaths.length, error: failedPaths[0].error }));
+    showToast(t('{title}已跳过：{n} 个路径受保护或正在使用（{error}）', { title: opTitle, n: skippedCount, error: skippedPaths[0].reason }));
   }
   if (okCount > 0) scheduleRefresh(Array.from(movedSet));
   persistState();
@@ -4887,18 +4913,45 @@ function markSubpathsMoved(item, paths) {
   item.cleaned = !remaining.length;
   item.failed = false;
   item.failedReason = '';
+  item.skipped = false;
+  item.skippedReason = '';
+}
+function issueBadgeHTML(item) {
+  if (item.failed) return `<span class="badge" style="background:rgba(244,63,94,.14);color:var(--accent-rose);border:1px solid rgba(244,63,94,.35);">${t('删除失败')}</span>`;
+  if (item.skipped) return `<span class="badge badge-review">${t('已跳过')}</span>`;
+  return '';
+}
+function issueReasonHTML(item, extra = '') {
+  if (item.failed) return `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;line-height:1.5;margin-top:2px;">${escHtml(t(item.failedReason || '未能移入废纸篓'))}${extra}</div>`;
+  if (item.skipped) return `<div class="row-sub" style="color:var(--accent-amber);white-space:normal;line-height:1.5;margin-top:2px;">${escHtml(t(item.skippedReason || '受保护或正在使用'))}${extra}</div>`;
+  return '';
 }
 function markItemFailed(list, item, failures) {
   const key = item.appPath || item.path || item.id;
   const current = list.find(row => (row.appPath || row.path || row.id) === key) || item;
   current.failed = true;
   current.failedReason = failures[0] ? failures[0].error : '未能移入废纸篓';
+  current.skipped = false;
+  current.skippedReason = '';
 }
-function scanRowsWithFailures(rows, previous) {
+function markItemSkipped(item, skips) {
+  if (!item) return;
+  item.failed = false;
+  item.failedReason = '';
+  item.skipped = true;
+  item.skippedReason = (skips && skips[0] && skips[0].reason) || '受保护或正在使用';
+}
+function scanRowsWithFailures(rows) {
+  // A fresh scan is authoritative; a receipt's failure or skip marker is not
+  // pinned to the rows it produced, so the next scan starts clean.
   return rows.map(row => {
-    const key = row.appPath || row.path || row.id;
-    const old = previous.find(item => (item.appPath || item.path || item.id) === key);
-    return old && old.failed ? { ...row, failed: true, failedReason: old.failedReason } : row;
+    if (row && typeof row === 'object') {
+      row.failed = false;
+      row.failedReason = '';
+      row.skipped = false;
+      row.skippedReason = '';
+    }
+    return row;
   });
 }
 function selectCleanRow(idx) { STATE.selectedCleanIdx = idx; renderModule(); }
@@ -5009,13 +5062,13 @@ function aiRowHTML(b) {
         <div class="row-title" title="${escHtml(name)}">${escHtml(name)}</div>
         <div class="row-sub">${escHtml(t(b.band))}${b.branch ? ' · ' + escHtml(t(b.branch)) : ''}${b.uninstalled ? ' · ' + t('已卸载') : ''}${b.ageText ? ' · ' + escHtml(ageLabel(b.ageText)) : ''} · ${escHtml(b.path)}</div>
         ${tierNoteHTML(b, null, true)}${b.gitState && !b.reason && !b.safetyReason ? `<div class="row-sub" style="white-space:normal;">${escHtml(t(b.gitState))}</div>` : ''}
-        ${b.failedReason ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;">${escHtml(t(b.failedReason))}</div>` : ''}
+        ${issueReasonHTML(b)}
       </div>
     </div>
     <div class="row-right">
-      <span class="badge ${b.failed ? 'badge-review' : b.cleaned ? 'badge-safe' : b.tier === 'safe' ? 'badge-safe' : b.tier === 'review' ? 'badge-review' : 'badge-protected'}">
+      ${issueBadgeHTML(b) || `<span class="badge ${b.cleaned ? 'badge-safe' : b.tier === 'safe' ? 'badge-safe' : b.tier === 'review' ? 'badge-review' : 'badge-protected'}">
         ${b.failed ? t('未处理') : b.cleaned ? t('已清理') : tierLabel(b.tier)}
-      </span>
+      </span>`}
       <span class="size-cell">${fmtPartialGb(b.sizeGb, b.partial)}</span>
     </div>
   </div>`;
@@ -5738,7 +5791,7 @@ function renderBasket() {
   const secs = STATE.trashAt ? Math.max(0, Math.ceil((STATE.trashAt - Date.now()) / 1000)) : 0;
   const unknownCount = STATE.collected.filter(item => !hasNum(item.sizeGb)).length;
   const total = unknownCount === n ? t('总量未知') : unknownCount ? t('已测 {size} · {n} 项未测量', { size: fmtDiskSizeGb(collectedGb()), n: unknownCount }) : fmtDiskSizeGb(collectedGb());
-  const list = STATE.collected.map(c => `<div class="basket-item"${movingAttr(c)}${c.failed ? ' style="border-color:var(--accent-rose);"' : ''}><span class="basket-name">${UI_ICON(c.isDir ? 'folder' : 'file')} ${escHtml(c.name)}</span><span class="basket-path">${escHtml(c.path)}</span>${c.failed ? `<span style="color:var(--accent-rose);font-size:10px;white-space:nowrap;">${t('删除失败：{error}', { error: escHtml(c.error ? t(c.error) : t('未知原因')) })}</span>` : rowMoving(c) ? `<span class="moving-note">${t('正在移入废纸篓…')}</span>` : `<b>${fmtDiskSizeGb(c.sizeGb)}</b>`}<button class="btn" style="padding:0 6px;" title="${t('移出待清理')}" onclick="removeCollected('${jsq(c.path)}')">×</button></div>`).join('');
+  const list = STATE.collected.map(c => `<div class="basket-item"${movingAttr(c)}${c.failed ? ' style="border-color:var(--accent-rose);"' : c.skipped ? ' style="border-color:var(--accent-amber);"' : ''}><span class="basket-name">${UI_ICON(c.isDir ? 'folder' : 'file')} ${escHtml(c.name)}</span><span class="basket-path">${escHtml(c.path)}</span>${c.failed ? `<span style="color:var(--accent-rose);font-size:10px;white-space:nowrap;">${t('删除失败：{error}', { error: escHtml(c.error ? t(c.error) : t('未知原因')) })}</span>` : c.skipped ? `<span style="color:var(--accent-amber);font-size:10px;white-space:nowrap;">${t('已跳过：{error}', { error: escHtml(c.skipReason ? t(c.skipReason) : t('受保护或正在使用')) })}</span>` : rowMoving(c) ? `<span class="moving-note">${t('正在移入废纸篓…')}</span>` : `<b>${fmtDiskSizeGb(c.sizeGb)}</b>`}<button class="btn" style="padding:0 6px;" title="${t('移出待清理')}" onclick="removeCollected('${jsq(c.path)}')">×</button></div>`).join('');
   bar.innerHTML = `<details class="basket-list" ${STATE.basketOpen ? 'open' : ''} ontoggle="STATE.basketOpen = this.open"><summary>${t('待清理 {n} 项 · {total}', { n, total })}</summary><div class="basket-items">${list}</div></details>` +
     `<span class="basket-hint">${t('移入前有 5 秒可撤销；废纸篓与 APFS 快照会影响实际腾出的空间')}</span>` +
     `<div class="basket-actions">${busyTrash() ? `<span class="basket-count">${t('正在移入废纸篓…')}</span>` : STATE.trashAt
@@ -6107,6 +6160,8 @@ function removeLargeFile(idx) {
       if (!STATE.deletedPathsRegistry.includes(lf.path)) STATE.deletedPathsRegistry.push(lf.path);
       lf.failed = false;
       lf.failedReason = '';
+      lf.skipped = false;
+      lf.skippedReason = '';
     },
     onFail: (failed) => { lf.failed = true; lf.failedReason = (failed && failed[0] && failed[0].error) || '未能移入废纸篓'; }
   };
@@ -6306,6 +6361,9 @@ function restoreSnapshotEntities(snap) {
   if (rd.type === 'largeFile' && rd.item) {
     if (!STATE.largeFiles.some(f => f.path === rd.item.path)) STATE.largeFiles.unshift(rd.item);
     rd.item.failed = false;
+    rd.item.failedReason = '';
+    rd.item.skipped = false;
+    rd.item.skippedReason = '';
   } else if (rd.type === 'clean') {
     unpruneRows(rd);
     (rd.ids || []).forEach(id => {
@@ -6313,7 +6371,7 @@ function restoreSnapshotEntities(snap) {
       if (!g) return;
       unpruneSubpaths(g);
       g.sizeGb = (typeof g.origSizeGb === 'number') ? g.origSizeGb : g.sizeGb;
-      g.checked = true; g.cleaned = false; g.failed = false;
+      g.checked = true; g.cleaned = false; g.failed = false; g.skipped = false; g.skippedReason = '';
       (g.subpaths || []).forEach(sp => { sp.checked = true; });
     });
   } else if (rd.type === 'ai_moon') {
@@ -6323,7 +6381,7 @@ function restoreSnapshotEntities(snap) {
       if (!b) return;
       unpruneSubpaths(b);
       b.sizeGb = (typeof b.origSizeGb === 'number') ? b.origSizeGb : b.sizeGb;
-      b.checked = true; b.cleaned = false; b.failed = false;
+      b.checked = true; b.cleaned = false; b.failed = false; b.skipped = false; b.skippedReason = '';
     });
   } else if (rd.type === 'cache_only') {
     (rd.ids || []).forEach(id => { const a = STATE.appsList.find(x => x.id === id); if (a) unpruneSubpaths(a); });
@@ -6540,12 +6598,12 @@ function renderModule() {
                       <div class="row-title">${escHtml(t(g.name))}</div>
                       <div class="row-sub">${escHtml(g.path)} · ${escHtml(t(g.filesCount))}${g.partial ? ' · ' + t('部分测量') : ''}</div>
                       ${tierNoteHTML(g, null, true)}
-                      ${g.failedReason ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;line-height:1.5;margin-top:2px;">${escHtml(t(g.failedReason))}</div>` : ''}
+                      ${issueReasonHTML(g)}
                     </div>
                   </div>
                   <div class="row-right">
                     <div class="prop-bar-wrap"><div class="prop-bar-fill" style="width:${pct}%;background:${g.tier === 'protected' ? 'var(--accent-purple)' : barColor};"></div></div>
-                    ${g.failed ? `<span class="badge" style="background:rgba(244,63,94,.14);color:var(--accent-rose);border:1px solid rgba(244,63,94,.35);">${t('删除失败')}</span>` : `<span class="badge ${g.cleaned ? 'badge-safe' : g.tier === 'safe' ? 'badge-safe' : g.tier === 'review' ? 'badge-review' : 'badge-protected'}">
+                    ${issueBadgeHTML(g) || `<span class="badge ${g.cleaned ? 'badge-safe' : g.tier === 'safe' ? 'badge-safe' : g.tier === 'review' ? 'badge-review' : 'badge-protected'}">
                       ${g.cleaned ? t('已清理') : tierLabel(g.tier)}
                     </span>`}
                     <span class="size-cell">${fmtPartialGb(g.sizeGb, g.partial)}</span>
@@ -6772,11 +6830,11 @@ function renderModule() {
                         <span class="row-meta" title="${escHtml(t(item.category))}">${escHtml(t(item.category))}</span>
                       </div>
                       <div class="row-sub">${t('{n} 处残留 · {id}', { n: item.subpaths.length, id: escHtml(item.bundleId) })}</div>
-                      ${item.failedReason ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;line-height:1.5;margin-top:2px;">${escHtml(t(item.failedReason))}${finderFallbackLink((item.subpaths && item.subpaths[0] && item.subpaths[0].path) || '')}</div>` : ''}
+                      ${issueReasonHTML(item, finderFallbackLink((item.subpaths && item.subpaths[0] && item.subpaths[0].path) || ''))}
                     </div>
                   </div>
                   <div class="row-right">
-                    ${item.failed ? `<span class="badge" style="background:rgba(244,63,94,.14);color:var(--accent-rose);border:1px solid rgba(244,63,94,.35);">${t('删除失败')}</span>` : `<span class="badge ${item.tier === 'protected' ? 'badge-protected' : 'badge-review'}">${item.tier === 'protected' ? t('保留') : t('待确认')}</span>`}
+                    ${issueBadgeHTML(item) || `<span class="badge ${item.tier === 'protected' ? 'badge-protected' : 'badge-review'}">${item.tier === 'protected' ? t('保留') : t('待确认')}</span>`}
                     <span class="size-cell" style="color:var(--accent-amber);">${item.partial && !item.leftoverSizeGb ? t('未读取') : fmtDiskSizeGb(item.leftoverSizeGb)}</span>
                   </div>
                 </div>
@@ -6926,7 +6984,7 @@ function renderModule() {
                       </div>
                       <div class="row-sub" title="${escHtml(t(app.lastUsed || ''))}">${t('应用 {size} · 缓存 {cache}', { size: app.partial && !app.appSizeGb ? t('未读取') : app.partial ? t('{size}（已测）', { size: fmtDiskSizeGb(app.appSizeGb) }) : fmtDiskSizeGb(app.appSizeGb), cache: cache.state === '已测量' ? t(cache.size) : t(cache.size) + ' · ' + t(cache.state) })}</div>
                       <div class="row-sub">${appUsedText(app)}</div>
-                      ${app.failedReason ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;">${escHtml(t(app.failedReason))}</div>` : ''}
+                      ${issueReasonHTML(app)}
                     </div>
                   </div>
                   <div class="row-right">
@@ -7215,13 +7273,13 @@ function renderModule() {
                       <div class="row-title">${escHtml(lf.name)}</div>
                       <div class="row-sub" style="cursor:pointer;" onclick="revealInFinder('${jsq(lf.path)}')">${escHtml(lf.path)}</div>
                       ${lf.protectionReason ? `<div class="row-sub" style="white-space:normal;color:var(--accent-amber);">${escHtml(t(lf.protectionReason))}</div>` : ''}
-                      ${lf.failed ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;line-height:1.5;margin-top:2px;">${escHtml(t(lf.failedReason || '未能移入废纸篓'))}${finderFallbackLink(lf.path)}</div>` : ''}
+                      ${issueReasonHTML(lf, finderFallbackLink(lf.path))}
                     </div>
                   </div>
                   <div class="row-right">
-                    ${lf.failed ? `<span class="badge" style="background:rgba(244,63,94,.14);color:var(--accent-rose);border:1px solid rgba(244,63,94,.35);">${t('删除失败')}</span>` : `<span class="badge badge-review">${escHtml(t(lf.kind || '文件'))}</span>`}
+                    ${issueBadgeHTML(lf) || `<span class="badge badge-review">${escHtml(t(lf.kind || '文件'))}</span>`}
                     <span class="size-cell">${(Number(lf.sizeGb) || 0).toFixed(2)} GB</span>
-                    <button class="btn" ${protectionReason(lf) ? 'disabled' : ''} onclick="removeLargeFile(${idx})">${protectionReason(lf) ? t('保留') : lf.failed ? t('重试') : t('预览移除')}</button>
+                    <button class="btn" ${protectionReason(lf) ? 'disabled' : ''} onclick="removeLargeFile(${idx})">${protectionReason(lf) ? t('保留') : (lf.failed || lf.skipped) ? t('重试') : t('预览移除')}</button>
                   </div>
                 </div>
               `).join('')}
@@ -7317,11 +7375,11 @@ function renderModule() {
                     <div class="row-title">${escHtml(displayPath(item.project))}/<span style="color:var(--accent-primary);">${escHtml(item.artifact)}</span></div>
                     <div class="row-sub">${escHtml(t(item.kind))} · ${escHtml(t(item.age))} · ${escHtml(t(item.gitClean))}${item.partial ? ' · ' + t('部分测量') : ''}</div>
                     ${tierNoteHTML(item, null, true)}
-                    ${item.failedReason ? `<div class="row-sub" style="color:var(--accent-rose);white-space:normal;">${escHtml(t(item.failedReason))}</div>` : ''}
+                    ${issueReasonHTML(item)}
                   </div>
                 </div>
                 <div class="row-right">
-                  <span class="badge ${item.tier === 'safe' ? 'badge-safe' : item.tier === 'protected' ? 'badge-protected' : 'badge-review'}">${item.failed ? t('未处理') : item.cleaned ? t('已移入') : tierLabel(item.tier)}</span>
+                  ${issueBadgeHTML(item) || `<span class="badge ${item.tier === 'safe' ? 'badge-safe' : item.tier === 'protected' ? 'badge-protected' : 'badge-review'}">${item.cleaned ? t('已移入') : tierLabel(item.tier)}</span>`}
                   <span class="size-cell">${fmtPartialGb(item.sizeGb, item.partial)}</span>
                 </div>
               </div>
@@ -7363,7 +7421,7 @@ function renderModule() {
                       ${inst.source ? `<div class="row-sub">${t('来源 · {source}', { source: escHtml(t(inst.source)) })}</div>` : ''}
                       ${tierNoteHTML(inst, null, false)}
                     </div>
-                    ${inst.failedReason ? `<span style="color:var(--accent-rose);" title="${escHtml(t(inst.failedReason))}">${t('未处理')}</span>` : ''}
+                    ${issueBadgeHTML(inst) ? `<span title="${escHtml(t(inst.failed ? (inst.failedReason || '未能移入废纸篓') : (inst.skippedReason || '受保护或正在使用')))}">${issueBadgeHTML(inst)}</span>` : ''}
                   </div>
                   <span class="subpath-right">${fmtPartialGb(inst.sizeGb, inst.partial)}</span>
                 </div>
@@ -7411,8 +7469,8 @@ function renderModule() {
           </div>
           <div class="list-body">
             ${allLogs.length ? (filteredLogs.length ? filteredLogs.map(({ h, origIdx, issue, paths }) => {
-              const badgeCls = issue || (h.failedPaths || []).length || h.partialRestoreAt ? 'badge-review' : 'badge-safe';
-              const badgeText = h.restoreData?.unavailableReason ? t('清单未保存') : issue ? t('需访达检查') : (h.failedPaths || []).length || h.partialRestoreAt ? t('部分完成') : t('清单可用');
+              const badgeCls = issue || (h.failedPaths || []).length || (h.skippedPaths || []).length || h.partialRestoreAt ? 'badge-review' : 'badge-safe';
+              const badgeText = h.restoreData?.unavailableReason ? t('清单未保存') : issue ? t('需访达检查') : (h.failedPaths || []).length || h.partialRestoreAt ? t('部分完成') : (h.skippedPaths || []).length ? t('部分跳过') : t('清单可用');
               return `<details class="history-record" name="history-records" data-history-id="${escHtml(h.id)}">
                 <summary>
                   ${UI_ICON('back')}
@@ -7431,6 +7489,7 @@ function renderModule() {
                   </div>
                   ${issue ? `<div class="row-sub history-issue">${t('{reason}；请在访达检查废纸篓。', {reason: escHtml(issue)})}</div>` : ''}
                   ${(h.failedPaths || []).map(f => `<div class="row-sub history-failure">${escHtml(displayPath(f.path))}${t('：')}${escHtml(t(f.error))}</div>`).join('')}
+                  ${(h.skippedPaths || []).map(s => `<div class="row-sub" style="color:var(--accent-amber);">${escHtml(displayPath(s.path))}${t('：')}${escHtml(t(s.reason))}</div>`).join('')}
                   ${servicesHasContent(h.services) ? `<details class="history-paths"><summary>${t('卸载回执 · 后台服务')}</summary>${servicesLinesHTML(h.services)}</details>` : ''}
                   ${(h.configRefs || []).length ? `<details class="history-paths"><summary>${t('配置文件里仍有引用 · {n} 处', {n: h.configRefs.length})}</summary>${configRefsHTML(h.configRefs)}</details>` : ''}
                   ${paths.length ? `<details class="history-paths"><summary>${t('原始路径 · {n} 项', {n: paths.length})}</summary><div class="history-path-list">${paths.map(path => `<div class="history-path-item">${escHtml(displayPath(path))}</div>`).join('')}</div></details>` : ''}
@@ -7800,14 +7859,14 @@ function buildCleanEntries(module = STATE.module) {
     selP.forEach(p => entries.push({
       entity: p, label: `${p.project}/${p.artifact}`, sizeGb: Number(p.sizeGb) || 0,
       paths: p.path ? [absolutePath(p.path)] : [], regKeys: [p.path].filter(Boolean),
-      commit: () => { p.origSizeGb = p.sizeGb; p.sizeGb = 0; p.checked = false; p.cleaned = true; p.failed = false; },
+      commit: () => { p.origSizeGb = p.sizeGb; p.sizeGb = 0; p.checked = false; p.cleaned = true; p.failed = false; p.skipped = false; p.skippedReason = ''; },
       onFail: failed => markItemFailed(STATE.purgeItems, p, failed)
     }));
     selI.forEach(i => entries.push({
       entity: i, label: i.name, sizeGb: Number(i.sizeGb) || 0,
       paths: i.path ? [absolutePath(i.path)] : [], regKeys: [i.path].filter(Boolean),
       identities: i.path && i.mtime ? { [absolutePath(i.path)]: { size: i.size, mtime: i.mtime } } : {},
-      commit: () => { i.checked = false; i.cleaned = true; i.failed = false; },
+      commit: () => { i.checked = false; i.cleaned = true; i.failed = false; i.skipped = false; i.skippedReason = ''; },
       onFail: failed => markItemFailed(STATE.installerFiles, i, failed)
     }));
   } else {
@@ -7853,6 +7912,8 @@ window.executeConfirmedClean = function() {
       const configRefs = Array.isArray(res.configRefs) ? res.configRefs : [];
       if (module === 'software') configRefsReceipt = configRefs.length ? { refs: configRefs } : null;
       const now = Date.now();
+      const failedPaths = failed.flatMap(e => e.failedPaths || []);
+      const skippedPaths = failed.flatMap(e => e.skippedPaths || []);
       const entry = {
         id: '#' + new Date(now).toISOString().slice(0,10).replace(/-/g,'') + '-' + String(Math.floor(1000 + Math.random()*8999)),
         createdAt: now,
@@ -7860,8 +7921,9 @@ window.executeConfirmedClean = function() {
         action: actionLabel,
         sizeGb: +movedGb.toFixed(2),
         items: moved.length,
-        status: res.restoreError ? '已移入废纸篓 · 未能保存还原清单' : failed.length ? '部分完成 · 已移入废纸篓 · 可尝试按清单还原' : '已移入废纸篓 · 可尝试按清单还原',
-        failedPaths: failed.flatMap(e => e.failedPaths || []),
+        status: res.restoreError ? '已移入废纸篓 · 未能保存还原清单' : failedPaths.length ? '部分完成 · 已移入废纸篓 · 可尝试按清单还原' : skippedPaths.length ? '部分跳过 · 已移入废纸篓 · 可尝试按清单还原' : '已移入废纸篓 · 可尝试按清单还原',
+        failedPaths,
+        skippedPaths,
         ...(configRefs.length ? { configRefs } : {}),
         ...(services ? { services } : {}),
         restoreData: rd

@@ -265,7 +265,7 @@ const receipts = vm.createContext({
   document: { getElementById() { return { classList: { contains() { return false; } } }; } },
 });
 receipts.window = receipts;
-['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'markItemFailed', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
+['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
 ['rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY', 'NATIVE_RESULT_TIMEOUT_MS'].forEach(name => loadConst(name, receipts));
 receipts.recomputeDiskAnalyzeTotals = () => {};
 const partialGroup = { id: 'cache', name: 'Cache', path: '/tmp/cache', tier: 'safe', checked: true, sizeGb: 3, subpaths: [
@@ -281,7 +281,7 @@ partialGroup.checked = true;
 partialGroup.sizeGb = 3;
 receipts.closeConfirmSheet = () => vm.runInContext('confirmedClean = null', receipts);
 receipts.submitTrash = (entries, options) => receipts.pendingTrashRequests.set('partial', { entries, options, requested: 2 });
-vm.runInContext('let confirmedClean = buildCleanEntries(); window.executeConfirmedClean()', receipts);
+vm.runInContext('confirmedClean = buildCleanEntries(); window.executeConfirmedClean()', receipts);
 receipts.resolveTrash({ requestId: 'partial', moved: [{ original: '/tmp/cache/one', trashed: '/trash/one' }], failed: [{ path: '/tmp/cache/two', error: 'Permission denied' }], movedCount: 1 });
 assert.equal(receipts.STATE.historyLogs.length, 1, 'every actual move has a restoration receipt, even on partial failure');
 assert.equal(receipts.STATE.historyLogs[0].restoreData.paths.join(','), '/tmp/cache/one');
@@ -294,14 +294,34 @@ assert.equal(partialGroup.sizeGb, 2);
 receipts.rows = [{ id: 'cache', path: '/tmp/cache', sizeGb: 2 }, { id: 'other', path: '/tmp/other', sizeGb: 4 }];
 receipts.previous = [partialGroup];
 const rescanned = vm.runInContext('scanRowsWithFailures(rows, previous)', receipts);
-assert.equal(rescanned[0].failedReason, 'Permission denied', 'fresh scan keeps the previous failed-path reason');
-assert.equal(rescanned[0].sizeGb, 2, 'failure preservation cannot replace the new measurement');
-assert.equal(rescanned[1].failed, undefined, 'other paths never inherit failure');
+assert.equal(rescanned[0].failed, false, 'fresh scan clears the previous failure');
+assert.equal(rescanned[0].failedReason, '', 'fresh scan clears the previous failure reason');
+assert.equal(rescanned[0].sizeGb, 2, 'a fresh measurement survives the cleared marker');
+assert.equal(rescanned[1].failed, false, 'other paths start clean');
 receipts.rows = [{ id: 'installer_0', path: '/tmp/new.dmg' }, { id: 'installer_1', path: '/tmp/old.dmg' }];
 receipts.previous = [{ id: 'installer_0', path: '/tmp/old.dmg', failed: true, failedReason: 'Permission denied' }];
 const reordered = vm.runInContext('scanRowsWithFailures(rows, previous)', receipts);
-assert.equal(reordered[0].failed, undefined, 'an index-based id cannot transfer an old error to a different path');
-assert.equal(reordered[1].failedReason, 'Permission denied', 'reordered entries retain errors by their stable path');
+assert.equal(reordered[0].failed, false, 'a fresh scan clears an old index-based marker');
+assert.equal(reordered[1].failed, false, 'a fresh scan clears a reordered marker too');
+const skipGroup = { id: 'skip', name: 'Skip', path: '/tmp/skip', tier: 'safe', checked: true, sizeGb: 3, subpaths: [
+  { path: '/tmp/skip/one', sizeGb: 1, checked: true },
+  { path: '/tmp/skip/two', sizeGb: 2, checked: true },
+] };
+receipts.STATE.cleanGroups = [skipGroup];
+receipts.STATE.scanCompleted = true;
+receipts.submitTrash = (entries, options) => receipts.pendingTrashRequests.set('skip', { entries, options, requested: 2 });
+vm.runInContext('let confirmedClean = buildCleanEntries(); window.executeConfirmedClean()', receipts);
+receipts.resolveTrash({
+  requestId: 'skip',
+  moved: [{ original: '/tmp/skip/one', trashed: '/trash/skip/one' }],
+  skipped: [{ path: '/tmp/skip/two', reason: '无法确认应用数据是否仍被打开，保持原状' }],
+  movedCount: 1
+});
+assert.equal(skipGroup.failed, false, 'a safety skip is not a removal failure');
+assert.equal(skipGroup.skipped, true, 'the skipped row says it was skipped');
+assert.equal(skipGroup.skippedReason, '无法确认应用数据是否仍被打开，保持原状');
+assert.equal(receipts.STATE.historyLogs[0].failedPaths.length, 0, 'skip-only receipts have no failed paths');
+assert.equal(receipts.STATE.historyLogs[0].skippedPaths.length, 1, 'skip-only receipts retain the skipped path');
 receipts.pendingTrashRequests.set('late', { entries: [{ paths: ['/tmp/late'], sizeGb: 1 }], options: {}, requested: 1 });
 receipts.resolveTrash({ requestId: 'late', timedOut: true });
 assert.equal(receipts.pendingTrashRequests.has('late'), true, 'unknown timeout does not discard an in-flight removal');
@@ -586,7 +606,7 @@ assert.equal(vm.runInContext('selectedSizeGb(STATE.aiMoonBands[0])', context), 1
 
   const cache = { name: 'AI cache', band: '运行缓存', path: '~/Library/Caches/Fixture', tier: 'safe', sizeGb: 1 };
   const view = vm.createContext({ STATE: { aiMoonBands: [whole, artifacts, cache], aiProjectsOpen: [], selectedMoonIdx: 0, searchQuery: '', aiFilter: 'all' }, UI_ICON: () => '', movingAttr: () => '', ageLabel: value => value, renderModule() {} });
-  ['hasNum', 'fmtDiskSizeGb', 'tierSummary', 'tierNoteHTML', 'escHtml', 'jsq', 'displayPath', 'aiMeasuredGb', 'aiRowHTML', 'aiRowsHTML', 'aiGroupedRowsHTML', 'setAIProjectOpen', 'setAIFilter', 'selectMoonRow', 'matchesSearch'].forEach(name => load(name, view));
+  ['hasNum', 'fmtDiskSizeGb', 'tierSummary', 'issueBadgeHTML', 'issueReasonHTML', 'tierNoteHTML', 'escHtml', 'jsq', 'displayPath', 'aiMeasuredGb', 'aiRowHTML', 'aiRowsHTML', 'aiGroupedRowsHTML', 'setAIProjectOpen', 'setAIFilter', 'selectMoonRow', 'matchesSearch'].forEach(name => load(name, view));
   ['TIERS', 'tierLabel', 'tierFallback', 'fmtPartialGb'].forEach(name => loadConst(name, view));
   assert.equal(vm.runInContext('aiMeasuredGb(STATE.aiMoonBands)', view), 5, 'measured totals count the checkout and its artifacts once');
   const sum = vm.runInContext('tierSummary(STATE.aiMoonBands)', view);
@@ -601,6 +621,11 @@ assert.equal(vm.runInContext('selectedSizeGb(STATE.aiMoonBands[0])', context), 1
   assert.match(markup, /体积已包含在工作树中/);
   assert.match(markup, /1 个工作树/);
   assert.match(markup, /O&#39;Reilly &amp; Shared/);
+  cache.skipped = true;
+  cache.skippedReason = '正在使用';
+  const skippedMarkup = vm.runInContext('aiRowHTML(STATE.aiMoonBands[2])', view);
+  assert.match(skippedMarkup, /已跳过/, 'a skipped row uses the skipped badge');
+  assert.doesNotMatch(skippedMarkup, /删除失败/, 'a skip is never rendered as a removal failure');
   view.source = source;
   vm.runInContext('setAIProjectOpen(source,true); setAIProjectOpen(source,true)', view);
   assert.equal(view.STATE.aiProjectsOpen.length, 1, 'expansion state never accumulates duplicate projects');
