@@ -160,12 +160,15 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 		{"Library/Application Support/Code/User/globalStorage/github.copilot-chat", "Copilot Chat 会话与索引保持原状"},
 		{"Library/Application Support/ChatGPT", "对话与个人资料保持原状"},
 		{"Library/Application Support/orbit", "本应用的恢复清单与运行状态保持原状"},
-		// Ported from tw93/Mole V1.72.0 lib/core/app_protection.sh should_protect_path
+		// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path
 		{"Library/Application Support/com.apple.wallpaper", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
 		{"Library/Application Support/com.apple.idleassetsd", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
+		{"Library/Application Support/Steam/steamapps/common", "Steam 已安装游戏目录保持原状，避免误删游戏文件"},
+		{"Library/Application Support/Steam/steamapps/workshop", "Steam 创意工坊内容保持原状"},
 		{"Library/Accounts", "系统账户资料保持原状"}, {"Library/Mail", "邮件资料保持原状"},
 		{"Library/Calendars", "日历资料保持原状"}, {"Library/Contacts", "通讯录资料保持原状"},
 		{"Library/Caches/ms-playwright", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+		{"Library/Caches/ms-playwright-mcp", "Playwright MCP 浏览器会话与缓存保持原状"},
 		{"Library/Caches/camoufox", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
 		{"Library/Caches/Cypress", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
 		{".cache/puppeteer", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},

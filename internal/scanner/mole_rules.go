@@ -119,11 +119,12 @@ type chromiumVariant struct {
 	models bool     // Chrome only: on-device model folders
 }
 
-// Ported from tw93/Mole V1.72.0 lib/clean/user.sh clean_browsers (Chrome, Arc, Brave, Dia, Helium and the other Chromium browsers)
+// Ported from tw93/Mole V1.76.0 lib/clean/user.sh clean_browsers (Chrome, Chromium, Arc, Brave, Dia, Helium and the other Chromium browsers)
 // shortcut: the union of cache folder names is tried for every variant, a name a browser never creates just does not exist; upgrade if a browser reuses one of them for user data.
 func chromiumRules() []moleRule {
 	variants := []chromiumVariant{
 		{"Chrome", []string{"Google Chrome"}, []string{"Google/Chrome"}, true},
+		{"Chromium", []string{"Chromium"}, []string{"Chromium"}, false},
 		{"Arc", []string{"Arc"}, []string{"Arc", "Arc/User Data"}, false},
 		{"Brave", []string{"Brave Browser"}, []string{"BraveSoftware/Brave-Browser"}, false},
 		{"Vivaldi", []string{"Vivaldi"}, []string{"Vivaldi"}, false},
