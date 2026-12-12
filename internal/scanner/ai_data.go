@@ -56,7 +56,7 @@ func aiCacheSpecs() []aiDataSpec {
 			for _, name := range []string{"Cache", "Code Cache", "GPUCache"} {
 				roots = append(roots, "~/Library/Application Support/Codex/Default/"+name)
 			}
-			// Ported from tw93/Mole V1.72.0 lib/clean/dev.sh clean_codex_desktop_caches
+			// Ported from tw93/Mole V1.76.0 lib/clean/dev.sh clean_codex_desktop_caches
 			for _, profile := range []string{"Default", "Default/Partitions/codex-browser-app", "codex-browser-app"} {
 				for _, name := range []string{"Cache", "Code Cache"} {
 					roots = append(roots, "~/Library/Caches/Codex/"+profile+"/"+name)
@@ -143,6 +143,18 @@ func (s *Scanner) aiDataSpecs() []aiDataSpec {
 	return s.resolveAIDataSpecs()
 }
 
+func isRealDirChain(base string, segments ...string) bool {
+	cur := base
+	for _, seg := range segments {
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 	specs := aiCacheSpecs()
 	for i, entry := range specs {
@@ -155,14 +167,56 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 					continue
 				}
 				for _, partition := range entries {
-					if partition.IsDir() && strings.HasPrefix(partition.Name(), "t3code-preview-") {
+					if partition.IsDir() && partition.Type()&os.ModeSymlink == 0 && strings.HasPrefix(partition.Name(), "t3code-preview-") {
 						for _, leaf := range []string{"Cache", "Code Cache"} {
+							if len(roots) >= 200 {
+								recordReadWarning(parent, "动态缓存分区较多，只列出上限内的条目；其余未计入本次清理候选")
+								break
+							}
 							roots = append(roots, raw+"/Partitions/"+partition.Name()+"/"+leaf)
 						}
 					}
 				}
 			}
 			specs[i].spec.Roots = roots
+			continue
+		}
+		if entry.spec.ID == "ai_codex_cache" {
+			// Ported from tw93/Mole V1.76.0 lib/clean/dev.sh clean_codex_desktop_caches
+			cachesBase := filepath.Join(s.home, "Library", "Caches")
+			partDir := filepath.Join(cachesBase, "Codex", "Default", "Partitions")
+			if isRealDirChain(cachesBase, "Codex", "Default", "Partitions") {
+				if partitions, err := readDirEntries(partDir); err == nil {
+					seen := map[string]bool{}
+					for _, r := range specs[i].spec.Roots {
+						seen[r] = true
+					}
+					added := 0
+					for _, part := range partitions {
+						if !part.IsDir() || part.Type()&os.ModeSymlink != 0 || isHidden(part.Name()) || !appDataComponent(part.Name()) {
+							continue
+						}
+						for _, leaf := range []string{"Cache", "Code Cache"} {
+							if !isRealDirChain(partDir, part.Name(), leaf) {
+								continue
+							}
+							r := "~/Library/Caches/Codex/Default/Partitions/" + part.Name() + "/" + leaf
+							if !seen[r] {
+								if added >= 200 {
+									recordReadWarning(partDir, "动态缓存分区较多，只列出上限内的条目；其余未计入本次清理候选")
+									break
+								}
+								specs[i].spec.Roots = append(specs[i].spec.Roots, r)
+								seen[r] = true
+								added++
+							}
+						}
+						if added >= 200 {
+							break
+						}
+					}
+				}
+			}
 			continue
 		}
 		if entry.spec.ID == "ai_huggingface_models" {
@@ -254,6 +308,7 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 }
 
 func aiCleanupData(path, home string) (aiDataSpec, string, bool) {
+	path = filepath.Clean(path)
 	for _, entry := range aiCacheSpecs() {
 		if entry.spec.Tier == "protected" {
 			continue
@@ -276,6 +331,18 @@ func aiCleanupData(path, home string) (aiDataSpec, string, bool) {
 				}
 			} else if withinPath(path, root) {
 				return entry, root, true
+			}
+		}
+		if entry.spec.ID == "ai_codex_cache" {
+			cachesBase := filepath.Join(home, "Library", "Caches")
+			partRoot := filepath.Join(cachesBase, "Codex", "Default", "Partitions")
+			if withinPath(path, partRoot) && len(path) > len(partRoot) {
+				parts := strings.Split(path[len(partRoot)+1:], string(filepath.Separator))
+				if len(parts) >= 2 && appDataComponent(parts[0]) && !isHidden(parts[0]) && (strings.EqualFold(parts[1], "Cache") || strings.EqualFold(parts[1], "Code Cache")) {
+					if isRealDirChain(cachesBase, "Codex", "Default", "Partitions", parts[0], parts[1]) {
+						return entry, filepath.Join(partRoot, parts[0], parts[1]), true
+					}
+				}
 			}
 		}
 	}

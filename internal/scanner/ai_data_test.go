@@ -508,3 +508,75 @@ func TestAISessionRetentionDaysConfigurable(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDynamicMCPPartitionsAndMV3Guards(t *testing.T) {
+	t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
+	s, _ := ownerScanner(t)
+	mcpCache := fixtureDir(t, s.home, "Library/Caches/Codex/Default/Partitions/mcp-sandbox-1/Cache", 4096)
+	mcpState := fixtureDir(t, s.home, "Library/Caches/Codex/Default/Partitions/mcp-sandbox-1/IndexedDB", 4096)
+	if reason := s.cleanupReason(mcpCache, true); reason != "" {
+		t.Fatalf("dynamic Codex MCP partition cache should be cleanable when idle: %s", reason)
+	}
+	if reason := s.cleanupReason(mcpState, true); reason == "" {
+		t.Fatal("dynamic Codex MCP partition IndexedDB must stay protected")
+	}
+	if row := ownerRow(s.scanAICaches(), "Codex", s.relativize(mcpCache)); row == nil || row["tier"] != "safe" {
+		t.Fatalf("dynamic Codex MCP partition cache missing from AI catalog: %v", row)
+	}
+	// Running Codex must protect dynamic partition caches.
+	s.processProbe = func() (string, error) { return "/Applications/Codex.app/Contents/MacOS/Codex\n", nil }
+	if reason := s.cleanupReason(mcpCache, true); !strings.Contains(reason, "正在运行") {
+		t.Fatalf("running Codex must protect dynamic MCP partition cache: %s", reason)
+	}
+	s.processProbe = func() (string, error) { return "/usr/bin/idle\n", nil }
+	// Unnormalized double-slash path must not bypass partition validation.
+	doubleSlash := filepath.Join(s.home, "Library/Caches/Codex/Default/Partitions") + "//Cache"
+	if reason := s.cleanupReason(doubleSlash, true); reason == "" {
+		t.Fatal("unnormalized double-slash partition path must be rejected")
+	}
+	// Symlink partition or symlink cache leaf must be rejected and not scanned.
+	outside := fixtureDir(t, s.home, "Documents/outside-target", 4096)
+	symPart := filepath.Join(s.home, "Library/Caches/Codex/Default/Partitions/mcp-link")
+	if err := os.Symlink(outside, symPart); err != nil {
+		t.Fatal(err)
+	}
+	if reason := s.cleanupReason(filepath.Join(symPart, "Cache"), true); reason == "" {
+		t.Fatal("symlink partition cache must be rejected")
+	}
+	symLeafParent := fixtureDir(t, s.home, "Library/Caches/Codex/Default/Partitions/mcp-leaf-link", 0)
+	symLeaf := filepath.Join(symLeafParent, "Cache")
+	if err := os.Symlink(outside, symLeaf); err != nil {
+		t.Fatal(err)
+	}
+	if reason := s.cleanupReason(symLeaf, true); reason == "" {
+		t.Fatal("symlink cache leaf must be rejected")
+	}
+	for _, rel := range []string{
+		"Library/Application Support/Google/Chrome/Default/Service Worker",
+		"Library/Application Support/Google/Chrome/Default/Service Worker/ScriptCache",
+		"Library/Application Support/Google/Chrome/Default/Local Extension Settings",
+		".yarn/berry/cache",
+		".jupyter/runtime",
+		".prometheus/data",
+	} {
+		p := fixtureDir(t, s.home, rel, 4096)
+		if reason := s.CleanupReason(p); reason == "" {
+			t.Errorf("protected path %s must not be offered for cleanup", rel)
+		}
+	}
+	// Service Worker/CacheStorage remains cleanable (not blocked by MV3 guard).
+	cacheStorage := fixtureDir(t, s.home, "Library/Application Support/Google/Chrome/Default/Service Worker/CacheStorage", 4096)
+	if _, protected := builtinCleanupProtection(cacheStorage, s.home, nil); protected {
+		t.Fatal("Service Worker/CacheStorage must remain outside MV3 protection")
+	}
+	// Non-Library user project directory with matching name must not be blocked by MV3 guard.
+	projDir := fixtureDir(t, s.home, "Projects/demo/extension scripts", 4096)
+	if _, protected := builtinCleanupProtection(projDir, s.home, nil); protected {
+		t.Fatal("non-Library project directory must not be blocked by MV3 guard")
+	}
+	// RestoreTrash must still be allowed to restore a historical Service Worker/ScriptCache entry.
+	scriptCache := filepath.Join(s.home, "Library/Application Support/Google/Chrome/Default/Service Worker/ScriptCache")
+	if _, protected := builtinCleanupProtection(scriptCache, s.home, ownerRule); protected {
+		t.Fatal("RestoreTrash ownerRule must allow restoring historical Service Worker/ScriptCache")
+	}
+}

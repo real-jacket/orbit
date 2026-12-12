@@ -170,13 +170,13 @@ func TestEgoProfileAndSandboxCachesKeepProductAndPersonalBoundaries(t *testing.T
 	for _, path := range []string{
 		"Library/Application Support/Citro Labs/ego lite/component_crx_cache",
 		"Library/Application Support/Citro Labs/ego lite/Profile 1/Code Cache",
-		"Library/Application Support/Citro Labs/ego lite/Profile 1/Service Worker/ScriptCache",
 		"Library/Containers/com.citrolabs.ego.lite/Data/Library/Caches",
 	} {
 		want[fixtureDir(t, home, path, 4096)] = true
 	}
 	for _, personal := range []string{
 		"Library/Application Support/Citro Labs/ego lite/Profile 1/Cookies",
+		"Library/Application Support/Citro Labs/ego lite/Profile 1/Service Worker/ScriptCache",
 		"Library/Application Support/Citro Labs/ego lite/Profile 1/Service Worker/CacheStorage",
 		"Library/Application Support/Citro Labs/EgoUpdater/prefs.json",
 		"Library/Containers/com.citrolabs.ego.lite/Data/Documents",
@@ -396,7 +396,7 @@ func TestAppSupportCacheSymlinksDoNotGrantCleanupBoundary(t *testing.T) {
 	for _, marker := range []struct{ link, child string }{
 		{link: "Code Cache"},
 		{link: "Crashpad", child: "completed"},
-		{link: "Service Worker", child: "ScriptCache"},
+		{link: "DawnWebGPUCache"},
 	} {
 		t.Run(marker.link, func(t *testing.T) {
 			home := fixtureHome(t)

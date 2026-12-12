@@ -101,9 +101,30 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 			}
 		}
 	}
+	// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path:
+	// Protect Chromium MV3 extension storage and service worker script caches under ~/Library.
+	path = filepath.Clean(path)
+	if withinPath(path, filepath.Join(home, "Library")) && (relax == nil || !relax("mv3_extension_storage")) {
+		lowerPath := strings.ToLower(filepath.ToSlash(path))
+		if strings.HasSuffix(lowerPath, "/service worker") {
+			return Protection{Pattern: filepath.Join(path, "ScriptCache"), Descendant: true, Reason: "浏览器扩展配置与脚本缓存保持原状，避免破坏已安装扩展"}, true
+		}
+		for _, seg := range []string{
+			"/local extension settings", "/sync extension settings", "/managed extension settings",
+			"/extension state", "/extension rules", "/extension scripts",
+			"/service worker/scriptcache", "/service worker/database",
+		} {
+			if strings.HasSuffix(lowerPath, seg) || strings.Contains(lowerPath, seg+"/") {
+				return Protection{Pattern: path, Reason: "浏览器扩展配置与脚本缓存保持原状，避免破坏已安装扩展"}, true
+			}
+		}
+	}
 	for _, rule := range []struct{ path, reason string }{
 		{".ssh", "密钥与凭据保持原状"}, {".gnupg", "密钥与凭据保持原状"},
 		{".config", "个人配置与凭据保持原状"}, {".aws", "云服务凭据保持原状"},
+		{".prometheus/data", "Prometheus 时序数据保持原状"},
+		{".jupyter/runtime", "Jupyter 运行时会话保持原状"},
+		{".yarn/berry/cache", "Yarn Berry 离线包缓存保持原状"},
 		{"Library/Keychains", "系统钥匙串保持原状"}, {"Library/Mobile Documents", "iCloud 同步资料保持原状"},
 		{".codex", "Codex 工作成果、会话、配置与凭据只检查，不清理"},
 		{".claude", "Claude 会话、项目记录、配置与凭据保持原状"},

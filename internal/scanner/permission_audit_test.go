@@ -48,7 +48,7 @@ func TestPermissionAuditDeniedDiscoveryIsNotMissing(t *testing.T) {
 					t.Fatalf("unreadable cache was offered: %v", row)
 				}
 			case "support cache leaf":
-				denied = fixtureDir(t, s.home, "Library/Application Support/Example/Service Worker/ScriptCache", 4096)
+				denied = fixtureDir(t, s.home, "Library/Application Support/Example/Crashpad/completed", 4096)
 				restrictFixture(t, filepath.Dir(denied), 0)
 				appSupportCacheCandidates(filepath.Join(s.home, "Library/Application Support/Example"), false)
 			case "sandbox cache":

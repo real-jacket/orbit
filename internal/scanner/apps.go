@@ -225,7 +225,7 @@ func appSupportCacheLeaves(root string, browser bool) []string {
 			}
 		}
 	}
-	for _, leaf := range []string{"Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GPUPersistentCache", "Crashpad/completed", "Service Worker/ScriptCache"} {
+	for _, leaf := range []string{"Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GPUPersistentCache", "Crashpad/completed"} {
 		if cacheDirectory(leaf) {
 			paths = append(paths, filepath.Join(root, leaf))
 			marked = true

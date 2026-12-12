@@ -64,6 +64,10 @@
     "Cherry Studio 对话、密钥与个人配置保持原状": "Cherry Studio chats, keys and personal settings are left untouched",
     "Jan 本地模型、对话与配置保持原状": "Jan local models, chats and settings are left untouched",
     "Jan 本地模型与个人资料保持原状": "Jan local models and personal data are left untouched",
+    "浏览器扩展配置与脚本缓存保持原状，避免破坏已安装扩展": "Browser extension settings and script caches are left untouched to avoid breaking installed extensions",
+    "Prometheus 时序数据保持原状": "Prometheus time-series data is left untouched",
+    "Jupyter 运行时会话保持原状": "Jupyter runtime sessions are left untouched",
+    "Yarn Berry 离线包缓存保持原状": "Yarn Berry offline package cache is left untouched",
     "本地模型与共享资源保持原状": "Local models and shared resources are left untouched",
     "共享模型缓存只检查，请使用模型管理工具按修订处理": "Shared model caches are inspected only; use a model management tool to handle them by revision",
     "本地模型与运行资料保持原状": "Local models and runtime data are left untouched",
@@ -335,6 +339,7 @@
     "无法确认 AI 数据是否仍被打开，保持原状": "Can't tell whether the AI data is still open; left untouched",
     "仍有进程打开这份 AI 数据，保持原状": "A process still has this AI data open; left untouched",
     "AI 日志只列出最多 200 个文件；其余未计入本次清理候选": "AI logs list at most 200 files; the rest aren't counted as cleanup candidates this time",
+    "动态缓存分区较多，只列出上限内的条目；其余未计入本次清理候选": "Many dynamic cache partitions found; only entries within the cap are listed as cleanup candidates this time",
 
     // ---- ai_sessions.go ----
     "Shell 快照": "Shell snapshots",

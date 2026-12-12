@@ -91,7 +91,13 @@ func globalStorageRule(extension string) string {
 
 // ownerRule is the relax function a restore uses: a path that was trashed
 // legitimately must be able to come back, whoever owns it now.
-func ownerRule(rule string) bool { _, ok := personalOwners[rule]; return ok }
+func ownerRule(rule string) bool {
+	if rule == "mv3_extension_storage" {
+		return true
+	}
+	_, ok := personalOwners[rule]
+	return ok
+}
 
 var extensionDirs = []string{".vscode/extensions", ".cursor/extensions", ".windsurf/extensions"}
 
