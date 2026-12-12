@@ -217,6 +217,8 @@ func TestCacheRefreshRunsQuickLookOnly(t *testing.T) {
 func TestSavedStateTrashesOldOnesAndUndoRestores(t *testing.T) {
 	s := newTestScanner(t)
 	newFakeSys(s)
+	s.processProbe = func() (string, error) { return "1 /sbin/launchd\n", nil }
+	s.handleProbe = func(string) (bool, error) { return false, nil }
 	oldDir := lib(s, "Saved Application State", "com.old.app.savedState")
 	newDir := lib(s, "Saved Application State", "com.new.app.savedState")
 	writeFile(t, filepath.Join(oldDir, "windows.plist"), "x")
