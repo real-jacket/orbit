@@ -13,17 +13,17 @@ var fullScanMu sync.Mutex
 // FullScanPayload is what the frontend's onNativeRealScanComplete receives: the
 // state of the whole machine, as the Swift app's buildFullScanPayload sent it.
 type FullScanPayload struct {
-	FreeDiskGb         float64          `json:"freeDiskGb"`
-	TotalDiskGb        float64          `json:"totalDiskGb"`
-	MemTotalGb         float64          `json:"memTotalGb"`
-	CPUModel           string           `json:"cpuModel"`
-	AppsList           []map[string]any `json:"appsList"`
-	OrphanLeftovers    []map[string]any `json:"orphanLeftoversList"`
-	LargeFiles         []map[string]any `json:"largeFiles"`
-	InstallerFiles     []map[string]any `json:"installerFiles"`
-	PurgeItems         []map[string]any `json:"purgeItems"`
-	CleanGroups        []map[string]any `json:"cleanGroups"`
-	CleanExcludedRoots []map[string]any `json:"cleanExcludedRoots"`
+	FreeDiskGb             float64          `json:"freeDiskGb"`
+	TotalDiskGb            float64          `json:"totalDiskGb"`
+	MemTotalGb             float64          `json:"memTotalGb"`
+	CPUModel               string           `json:"cpuModel"`
+	AppsList               []map[string]any `json:"appsList"`
+	OrphanLeftovers        []map[string]any `json:"orphanLeftoversList"`
+	LargeFiles             []map[string]any `json:"largeFiles"`
+	InstallerFiles         []map[string]any `json:"installerFiles"`
+	PurgeItems             []map[string]any `json:"purgeItems"`
+	CleanGroups            []map[string]any `json:"cleanGroups"`
+	CleanExcludedRoots     []map[string]any `json:"cleanExcludedRoots"`
 	AIMoonBands            []map[string]any `json:"aiMoonBands"`
 	AIExcludedRoots        []map[string]any `json:"aiExcludedRoots"`
 	AISessionRetentionDays int              `json:"aiSessionRetentionDays"`
