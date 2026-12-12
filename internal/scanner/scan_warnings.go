@@ -45,7 +45,12 @@ func (s *Scanner) scanWarningScopes(config PurgeRoots) []scanWarningScope {
 		aiRoots = append(aiRoots, root)
 		softwareRoots = append(softwareRoots, root)
 	}
-	for _, family := range []string{"Caches", "Application Support", "Containers", "Group Containers", "Preferences", "Saved Application State", "Logs", "LaunchAgents"} {
+	for _, family := range []string{
+		"Caches", "Application Support", "Containers", "Group Containers",
+		"Preferences", "Saved Application State", "Logs", "LaunchAgents",
+		"WebKit", "HTTPStorages", "Application Scripts", "Cookies",
+		"Services", "PreferencePanes",
+	} {
 		softwareRoots = append(softwareRoots, filepath.Join(s.home, "Library", family))
 	}
 	for _, signature := range AllSignatures(s.home) {

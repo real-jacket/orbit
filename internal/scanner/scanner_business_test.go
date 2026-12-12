@@ -294,8 +294,12 @@ func TestAppMetadataCannotPointCacheOrConfigOutsideTheirRoots(t *testing.T) {
 		}
 	}
 	for _, path := range s.appCacheCandidates("Owner's App", "com.example.app") {
-		if !withinPath(path, filepath.Join(s.home, "Library/Caches")) {
-			t.Fatalf("cache escaped its root: %s", path)
+		allowed := false
+		for _, root := range []string{"Library/Caches", "Library/Logs", "Library/Application Support", "Library/Saved Application State", "Library/WebKit", "Library/HTTPStorages"} {
+			allowed = allowed || withinPath(path, filepath.Join(s.home, root))
+		}
+		if !allowed {
+			t.Fatalf("cache escaped its roots: %s", path)
 		}
 	}
 }

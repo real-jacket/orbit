@@ -129,6 +129,22 @@ func (s *Scanner) appCacheCandidates(name, bundleID string) []string {
 		if err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 			paths = append(paths, path)
 		}
+		if strings.EqualFold(name, bundleID) {
+			paths = append(paths,
+				filepath.Join(s.home, "Library/Saved Application State", bundleID+".savedState"),
+				filepath.Join(s.home, "Library/WebKit", bundleID),
+				filepath.Join(s.home, "Library/HTTPStorages", bundleID),
+			)
+			paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"), bundleID)...)
+		}
+	}
+	if appDataComponent(name) {
+		paths = append(paths,
+			filepath.Join(s.home, "Library/Logs", name),
+			filepath.Join(s.home, "Library/Logs", name+".log"),
+		)
+		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Logs/DiagnosticReports"), name+"_")...)
+		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Application Support/CrashReporter"), name+"_")...)
 	}
 	return uniqueAppPaths(paths)
 }
@@ -322,10 +338,47 @@ func (s *Scanner) appConfigCandidates(name, bundleID string) []string {
 	paths := appSupportRoots(s.home, name, bundleID)
 	if appDataComponent(bundleID) {
 		paths = append(paths, filepath.Join(s.home, "Library/Containers", bundleID),
-			filepath.Join(s.home, "Library/Saved Application State", bundleID+".savedState"),
 			filepath.Join(s.home, "Library/Preferences", bundleID+".plist"))
+		if strings.EqualFold(name, bundleID) {
+			paths = append(paths,
+				filepath.Join(s.home, "Library/Cookies", bundleID+".binarycookies"),
+				filepath.Join(s.home, "Library/Application Scripts", bundleID))
+			paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Preferences"), bundleID+".")...)
+			paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Preferences/ByHost"), bundleID+".")...)
+			paths = append(paths, s.matchingSuffixDirs(filepath.Join(s.home, "Library/Application Scripts"), bundleID)...)
+			paths = append(paths, s.matchingSuffixDirs(filepath.Join(s.home, "Library/Group Containers"), bundleID)...)
+		}
+	}
+	if appDataComponent(name) {
+		paths = append(paths,
+			filepath.Join(s.home, "Library/Services", name+".workflow"),
+			filepath.Join(s.home, "Library/PreferencePanes", name+".prefPane"),
+		)
+		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Services"), "Open in "+name)...)
 	}
 	return uniqueAppPaths(paths)
+}
+
+// matchingSuffixDirs lists directories named exactly suffix or
+// <team-id>.<suffix>. Group Containers and Application Scripts use the team
+// prefix, but a group id that differs from the bundle id is not guessed.
+func (s *Scanner) matchingSuffixDirs(parentDir, suffix string) []string {
+	entries, err := readDirEntries(parentDir)
+	if err != nil {
+		return nil
+	}
+	lowerSuffix := strings.ToLower(suffix)
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := strings.ToLower(entry.Name())
+		if name == lowerSuffix || strings.HasSuffix(name, "."+lowerSuffix) {
+			paths = append(paths, filepath.Join(parentDir, entry.Name()))
+		}
+	}
+	return paths
 }
 
 // Split only ancestors of measured cache leaves. A config path must never
@@ -431,7 +484,11 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				subpaths[0]["size"], subpaths[0]["sizeGb"] = "未读取", nil
 			}
 			var cacheCandidates, cacheRoots, configCandidates []string
-			for _, alias := range []string{name, info.bundleName, strings.TrimSuffix(item, ".app")} {
+			aliases := []string{name, info.bundleName, strings.TrimSuffix(item, ".app")}
+			if bundleID != "" {
+				aliases = append(aliases, bundleID)
+			}
+			for _, alias := range aliases {
 				cacheCandidates = append(cacheCandidates, s.appCacheCandidates(alias, bundleID)...)
 				cacheRoots = append(cacheRoots, appSupportRoots(s.home, alias, bundleID)...)
 				configCandidates = append(configCandidates, s.appConfigCandidates(alias, bundleID)...)

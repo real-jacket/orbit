@@ -81,6 +81,13 @@ func (s *Scanner) appOwnersFor(path string, live bool) []appOwner {
 			roots = append(roots, filepath.Join(s.home, "Library/Caches", alias))
 		}
 	}
+	if appDataComponent(info.identifier) {
+		roots = append(roots,
+			filepath.Join(s.home, "Library/Saved Application State", info.identifier+".savedState"),
+			filepath.Join(s.home, "Library/WebKit", info.identifier),
+			filepath.Join(s.home, "Library/HTTPStorages", info.identifier),
+		)
+	}
 	if strings.EqualFold(info.identifier, "com.google.Chrome") {
 		roots = append(roots, filepath.Join(s.home, "Library/Caches/Google/Chrome"))
 	}
@@ -155,7 +162,12 @@ func (s *Scanner) cacheOwnerRunningReason(path string, live bool) string {
 // own their data independently; the move boundary checks shared open files.
 func (s *Scanner) appDataCleanupReason(path string, live bool) string {
 	appData := false
-	for _, family := range []string{"Library/Caches", "Library/Application Support", "Library/Containers", "Library/Group Containers", "Library/Preferences", "Library/Saved Application State"} {
+	for _, family := range []string{
+		"Library/Caches", "Library/Application Support", "Library/Containers",
+		"Library/Group Containers", "Library/Preferences", "Library/Saved Application State",
+		"Library/WebKit", "Library/HTTPStorages", "Library/Application Scripts",
+		"Library/Cookies", "Library/Logs", "Library/Services", "Library/PreferencePanes",
+	} {
 		appData = appData || withinPath(path, filepath.Join(s.home, family))
 	}
 	if !appData {

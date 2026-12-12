@@ -5464,7 +5464,7 @@ function scanWarningsForModule(module = STATE.module) {
     roots.push('~/Downloads', '~/Library/Caches/Homebrew/downloads');
   } else if (module === 'software') {
     roots.push('~/Applications', '/Applications', '/System/Applications');
-    ['Caches', 'Application Support', 'Containers', 'Group Containers', 'Preferences', 'Saved Application State', 'Logs'].forEach(name => roots.push('~/Library/' + name));
+    ['Caches', 'Application Support', 'Containers', 'Group Containers', 'Preferences', 'Saved Application State', 'Logs', 'WebKit', 'HTTPStorages', 'Application Scripts', 'Cookies', 'Services', 'PreferencePanes'].forEach(name => roots.push('~/Library/' + name));
     addRows(STATE.appsList); addRows(STATE.orphanLeftoversList);
   } else if (module === 'clean') {
     roots.push('~/Library/Caches', '~/Library/Logs', '~/Library/Developer/Xcode/DerivedData', '~/Library/Developer/CoreSimulator/Caches', '~/.npm/_cacache', '~/.bun/install/cache', '~/.cache/uv', '~/go/pkg/mod/cache/download', '~/.cargo/registry/cache');

@@ -610,7 +610,7 @@ I18N.add({
   "已安装应用": "Installed apps",
   "发现 {n} 组已卸载应用的残留": "Found {n} {n|group|groups} of leftovers from uninstalled apps",
   "没有发现已卸载残留": "No leftovers from uninstalled apps found",
-  "应用目录与已知签名只提供残留线索，不证明数据已弃用。通用容器最多列出 18 个候选；自定义安装位置与共享资料可能未识别。": "App folders and known signatures only hint at leftovers; they do not prove the data is abandoned. Generic containers list up to 18 candidates; custom install locations and shared data may not be detected.",
+  "应用目录与已知签名只提供残留线索，不证明数据已弃用。通用容器与常见残留目录最多列出 60 个候选；自定义安装位置与共享资料可能未识别。": "App folders and known signatures only hint at leftovers; they do not prove the data is abandoned. Generic containers and common leftover folders list up to 60 candidates; custom install locations and shared data may not be detected.",
   "已勾选孤立残留": "Selected leftovers",
   "共 {n} 组 · 移入废纸篓，可尝试原路还原": "{n} {n|group|groups} · Moves to Trash; restoring to the original location may work",
   "当前没有残留候选。可切换到「已安装应用」检查现有应用。": "No leftover candidates. Switch to “Installed apps” to check current apps.",

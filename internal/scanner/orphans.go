@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const orphanCandidateLimit = 60
+
 // scanOrphanedLeftovers lists the directories of apps that are gone, plus the
 // directories under ~/Library that no installed app claims.
 func (s *Scanner) scanOrphanedLeftovers() []map[string]any {
@@ -102,9 +104,6 @@ func (s *Scanner) scanOrphanedLeftovers() []map[string]any {
 	}
 
 	containerOrphans := s.scanUnclaimedContainers(home, claimedPaths, installedNames, installedBundleIDs, usedIDs)
-	if len(containerOrphans) > 18 {
-		containerOrphans = containerOrphans[:18]
-	}
 	orphans = append(orphans, containerOrphans...)
 	orphans = append(orphans, s.scanClaudeVMOrphans(usedIDs)...)
 
@@ -260,11 +259,22 @@ func (s *Scanner) scanUnclaimedContainers(
 		kind     string
 		category string
 		key      string
+		minBytes int64
 	}{
-		{home + "/Library/Containers", "config", "未归属沙盒数据", "containers"},
-		{home + "/Library/Group Containers", "config", "未归属沙盒数据", "group_containers"},
-		{home + "/Library/Application Support", "config", "未归属应用数据", "application_support"},
-		{home + "/Library/Caches", "cache", "未归属缓存", "caches"},
+		{home + "/Library/Application Scripts", "config", "未归属应用脚本", "application_scripts", 0},
+		{home + "/Library/WebKit", "config", "未归属 Web 数据", "webkit", 0},
+		{home + "/Library/HTTPStorages", "config", "未归属网络存储", "httpstorages", 0},
+		{home + "/Library/Cookies", "config", "未归属 Cookie", "cookies", 0},
+		{home + "/Library/Preferences/ByHost", "config", "未归属偏好设置", "preferences_byhost", 0},
+		{home + "/Library/Saved Application State", "cache", "未归属窗口状态", "saved_application_state", 0},
+		{home + "/Library/LaunchAgents", "config", "未归属启动项", "launch_agents", 0},
+		{home + "/Library/Logs/DiagnosticReports", "cache", "未归属诊断报告", "diagnostic_reports", 0},
+		{home + "/Library/Application Support/CrashReporter", "cache", "未归属崩溃报告", "crash_reporter", 0},
+		{home + "/Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments", "cache", "未归属最近项目", "recent_documents", 0},
+		{home + "/Library/Containers", "config", "未归属沙盒数据", "containers", 15_000_000},
+		{home + "/Library/Group Containers", "config", "未归属沙盒数据", "group_containers", 15_000_000},
+		{home + "/Library/Application Support", "config", "未归属应用数据", "application_support", 15_000_000},
+		{home + "/Library/Caches", "cache", "未归属缓存", "caches", 15_000_000},
 	}
 
 	found := []map[string]any{}
@@ -273,6 +283,7 @@ func (s *Scanner) scanUnclaimedContainers(
 		claimedNow[path] = struct{}{}
 	}
 	for _, target := range targets {
+		added := 0
 		entries := readDir(target.path)
 		for _, entry := range entries {
 			item := entry.name
@@ -302,7 +313,7 @@ func (s *Scanner) scanUnclaimedContainers(
 				continue
 			}
 			size := s.fastDirectorySize(fullPath, orphanFileCap)
-			if size.bytes < 15_000_000 && !size.partial {
+			if size.bytes <= 0 && !size.partial || size.bytes < target.minBytes && !size.partial {
 				continue
 			}
 			claimedNow[fullPath] = struct{}{}
@@ -337,9 +348,13 @@ func (s *Scanner) scanUnclaimedContainers(
 			}
 			s.applyCleanupProtection(row)
 			found = append(found, row)
-			if len(found) >= 18 {
-				return found
+			added++
+			if added >= 18 || len(found) >= orphanCandidateLimit {
+				break
 			}
+		}
+		if len(found) >= orphanCandidateLimit {
+			return found
 		}
 	}
 	return found
@@ -402,6 +417,12 @@ func (s *Scanner) matchesInstalled(
 		if strings.HasPrefix(lower, bundleID+".") || strings.HasPrefix(lower, bundleID+"-") {
 			return true
 		}
+		if strings.Contains(bundleID, ".") && strings.HasSuffix(lower, "."+bundleID) {
+			return true
+		}
+		if vendor := bundleVendor(bundleID); vendor != "" && strings.HasPrefix(lower, vendor+".") {
+			return true
+		}
 	}
 	for name := range installedNames {
 		if len(name) < 4 {
@@ -412,4 +433,12 @@ func (s *Scanner) matchesInstalled(
 		}
 	}
 	return false
+}
+
+func bundleVendor(id string) string {
+	parts := strings.Split(id, ".")
+	if len(parts) < 3 {
+		return ""
+	}
+	return strings.Join(parts[:2], ".")
 }
