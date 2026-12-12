@@ -1176,6 +1176,7 @@ I18N.add({
   "重新打开": "Reopen",
   "这是开发测试版：授权可能算在启动它的终端上。": "This is a development build: access may be granted to the terminal that launched it.",
   "这是开发测试版：给已安装 orbit 的授权不会沿用到这里，需要重新添加。": "This is a development build: access granted to the installed orbit doesn't carry over; add it again.",
+  "若系统设置里开关已开启仍无效，请先选中 orbit 点左下角「-」移除，再点「+」重新添加并重启。": "If the switch is already on in System Settings and still not taking effect, select orbit, click “-” to remove it, then click “+” to add it again and relaunch.",
   "检查中…": "Checking…",
   "已开启": "On",
   "卸载应用时才需要": "Only needed when uninstalling apps",

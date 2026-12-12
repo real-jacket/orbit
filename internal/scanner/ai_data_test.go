@@ -308,8 +308,8 @@ func TestAIAgentLogLatestReferenceAndOpenHandleAreRetained(t *testing.T) {
 	}
 	scanner.handleProbe = func(string) (bool, error) { return false, nil }
 	scanner.processProbe = func() (string, error) { return "/usr/local/bin/claude\n", nil }
-	if reason := scanner.CleanupReason(old); !strings.Contains(reason, "运行") {
-		t.Fatalf("running Claude Code protects diagnostics even without an open handle: %s", reason)
+	if reason := scanner.CleanupReason(old); reason != "" {
+		t.Fatalf("closed 30+ day old diagnostic log should remain cleanable while Claude Code runs: %s", reason)
 	}
 	scanner.processProbe = func() (string, error) { return "/usr/bin/idle\n", nil }
 	if err := os.Link(old, filepath.Join(home, "saved-diagnostic.txt")); err != nil {
@@ -351,8 +351,8 @@ func TestAIDiagnosticLimitRemainsVisibleAfterSafetyChecks(t *testing.T) {
 	home := fixtureHome(t)
 	root := filepath.Join(home, ".copilot/logs")
 	oldTime := time.Now().Add(-60 * 24 * time.Hour)
-	for index := range 42 {
-		path := filepath.Join(root, fmt.Sprintf("process-%02d.log", index))
+	for index := range 202 {
+		path := filepath.Join(root, fmt.Sprintf("process-%03d.log", index))
 		writeFile(t, path, "diagnostic")
 		if err := os.Chtimes(path, oldTime.Add(time.Duration(index)*time.Minute), oldTime.Add(time.Duration(index)*time.Minute)); err != nil {
 			t.Fatal(err)
@@ -361,14 +361,150 @@ func TestAIDiagnosticLimitRemainsVisibleAfterSafetyChecks(t *testing.T) {
 	scanner := &Scanner{home: home, processProbe: func() (string, error) { return "/usr/bin/idle\n", nil }, handleProbe: func(string) (bool, error) { return false, nil }}
 	rows := scanner.scanAICaches()
 	for _, row := range rows {
-		if row["tool"] == "GitHub Copilot CLI" && row["band"] == "诊断日志" && len(row["subpaths"].([]map[string]any)) > 40 {
+		if row["tool"] == "GitHub Copilot CLI" && row["band"] == "诊断日志" && len(row["subpaths"].([]map[string]any)) > 200 {
 			t.Fatal("diagnostic candidates exceeded the declared sample limit")
 		}
 	}
 	for _, warning := range scanReadWarnings(home) {
-		if warning["path"] == root && strings.Contains(warning["reason"].(string), "40") {
+		if warning["path"] == root && strings.Contains(warning["reason"].(string), "200") {
 			return
 		}
 	}
 	t.Fatal("the diagnostic sample limit disappeared after per-file safety checks")
+}
+
+func TestAIOldDiagnosticLogsRemainCleanableWhileToolRunsUnlessOpen(t *testing.T) {
+	home := fixtureHome(t)
+	writeFile(t, filepath.Join(home, ".local/bin/copilot"), "installed")
+	root := filepath.Join(home, ".copilot/logs")
+	old := filepath.Join(root, "old.log")
+	latest := filepath.Join(root, "latest.log")
+	writeFile(t, old, "old diagnostic")
+	writeFile(t, latest, "latest diagnostic")
+	oldTime := time.Now().Add(-60 * 24 * time.Hour)
+	latestTime := time.Now().Add(-40 * 24 * time.Hour)
+	if err := os.Chtimes(old, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(latest, latestTime, latestTime); err != nil {
+		t.Fatal(err)
+	}
+	scanner := &Scanner{
+		home:         home,
+		appDirs:      []string{t.TempDir()},
+		processProbe: func() (string, error) { return "/usr/local/bin/copilot\n", nil },
+		handleProbe:  func(string) (bool, error) { return false, nil },
+	}
+	if reason := scanner.CleanupReason(old); reason != "" {
+		t.Fatalf("closed 30+ day old diagnostic log should be cleanable even while tool runs: %s", reason)
+	}
+	scanner.handleProbe = func(string) (bool, error) { return true, nil }
+	if reason := scanner.CleanupReason(old); !strings.Contains(reason, "打开") {
+		t.Fatalf("open diagnostic log must stay protected: %s", reason)
+	}
+	// When the owner is uninstalled (!keep), an active process must still protect the log.
+	if err := os.Remove(filepath.Join(home, ".local/bin/copilot")); err != nil {
+		t.Fatal(err)
+	}
+	scanner.handleProbe = func(string) (bool, error) { return false, nil }
+	if reason := scanner.CleanupReason(old); !strings.Contains(reason, "正在运行") {
+		t.Fatalf("running process of an uninstalled tool must still protect its logs: %s", reason)
+	}
+}
+
+func TestExpandedAIToolCachesAreRecognized(t *testing.T) {
+	home := fixtureHome(t)
+	apps := t.TempDir()
+	for _, app := range []string{"Trae.app", "Kiro.app", "Cherry Studio.app", "Jan.app"} {
+		writeFile(t, filepath.Join(apps, app, "Contents/Info.plist"), "<plist/>")
+	}
+	scanner := &Scanner{
+		home:         home,
+		appDirs:      []string{apps},
+		processProbe: func() (string, error) { return "/usr/bin/idle\n", nil },
+		handleProbe:  func(string) (bool, error) { return false, nil },
+	}
+	for _, tc := range []struct{ tool, cacheRel, personalRel, proc string }{
+		{"Trae", "Library/Application Support/Trae/Code Cache", "Library/Application Support/Trae/User", "/Applications/Trae.app/Contents/MacOS/Trae\n"},
+		{"Kiro", "Library/Application Support/Kiro/GPUCache", "Library/Application Support/Kiro/User", "/Applications/Kiro.app/Contents/MacOS/Kiro\n"},
+		{"Cherry Studio", "Library/Application Support/CherryStudio/Cache", "Library/Application Support/CherryStudio/IndexedDB", "/Applications/Cherry Studio.app/Contents/MacOS/Cherry Studio\n"},
+		{"Jan", "Library/Application Support/Jan/Cache", "Library/Application Support/Jan/models", "/Applications/Jan.app/Contents/MacOS/Jan\n"},
+	} {
+		cache := fixtureDir(t, home, tc.cacheRel, 4096)
+		personal := fixtureDir(t, home, tc.personalRel, 4096)
+		scanner.processProbe = func() (string, error) { return "/usr/bin/idle\n", nil }
+		if reason := scanner.CleanupReason(cache); reason != "" {
+			t.Errorf("%s cache should be cleanable when idle: %s", tc.tool, reason)
+		}
+		if reason := scanner.CleanupReason(personal); reason == "" {
+			t.Errorf("%s personal data must stay protected when installed", tc.tool)
+		}
+		scanner.processProbe = func() (string, error) { return tc.proc, nil }
+		if reason := scanner.CleanupReason(cache); !strings.Contains(reason, "正在运行") {
+			t.Errorf("%s cache must stay protected while running: %s", tc.tool, reason)
+		}
+	}
+}
+
+func TestAIModelInspectionExpandsPerModelDirectories(t *testing.T) {
+	home := fixtureHome(t)
+	writeFile(t, filepath.Join(home, ".local/bin/lms"), "installed")
+	hfModel := fixtureDir(t, home, ".cache/huggingface/hub/models--Qwen--Qwen2.5-7B", 4096)
+	hfDataset := fixtureDir(t, home, ".cache/huggingface/hub/datasets--org--ds", 4096)
+	hfXet := fixtureDir(t, home, ".cache/huggingface/xet", 4096)
+	lmsModel := fixtureDir(t, home, ".lmstudio/models/lmstudio-community/Llama-3.2-3B", 4096)
+	lmsFile := filepath.Join(home, ".lmstudio/models/lmstudio-community/mixed.gguf")
+	writeFile(t, lmsFile, "gguf")
+	scanner := &Scanner{
+		home:         home,
+		appDirs:      []string{t.TempDir()},
+		processProbe: func() (string, error) { return "/usr/bin/idle\n", nil },
+		handleProbe:  func(string) (bool, error) { return false, nil },
+	}
+	want := map[string]bool{
+		scanner.relativize(hfModel):   false,
+		scanner.relativize(hfDataset): false,
+		scanner.relativize(hfXet):     false,
+		scanner.relativize(lmsModel):  false,
+		scanner.relativize(lmsFile):   false,
+	}
+	for _, row := range scanner.scanAICaches() {
+		if row["tier"] != "protected" {
+			continue
+		}
+		for _, sub := range row["subpaths"].([]map[string]any) {
+			if p, ok := sub["path"].(string); ok {
+				if _, tracked := want[p]; tracked {
+					want[p] = true
+				}
+			}
+		}
+	}
+	for p, seen := range want {
+		if !seen {
+			t.Errorf("expected protected model entry %s to be listed", p)
+		}
+	}
+}
+
+func TestAISessionRetentionDaysConfigurable(t *testing.T) {
+	t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
+	t.Cleanup(func() { aiSessionRetentionDays.Store(0) })
+	aiSessionRetentionDays.Store(0)
+	s := &Scanner{home: fixtureHome(t)}
+	if AISessionRetentionDays() != 90 {
+		t.Fatalf("default retention should be 90 days, got %d", AISessionRetentionDays())
+	}
+	if s.SetAISessionRetentionDays(7) {
+		t.Fatal("unsupported retention day count must be rejected")
+	}
+	for _, days := range []int{14, 30, 90} {
+		if !s.SetAISessionRetentionDays(days) {
+			t.Fatalf("SetAISessionRetentionDays(%d) failed", days)
+		}
+		aiSessionRetentionDays.Store(0) // force reload from disk
+		if got := AISessionRetentionDays(); got != days {
+			t.Fatalf("after reload from disk, expected %d days, got %d", days, got)
+		}
+	}
 }

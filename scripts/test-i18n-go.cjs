@@ -110,6 +110,7 @@ const cases = [
   ['可用 6.0 GB / 100.0 GB（6.0%），低于 8%，请立即清理', '6.0 GB available of 100.0 GB (6.0%); under 8%, clean up now'],
   ['存在未提交或未跟踪内容，保留工作成果。工作区干净也不能证明提交已推送、分支已合并或会话已结束，不在这里移除。', "There are uncommitted or untracked changes; the work is kept. A clean worktree doesn't prove commits were pushed, a branch was merged or a session has ended, so it isn't removed here."],
   ['Codex 正在运行，暂缓清理', 'Codex is running; cleanup postponed'],
+  ['超过 30 天未修改的对话历史，不能重建；移除后无法继续或回看这些对话，可在“历史”中还原', 'Conversation history untouched for over 30 days cannot be rebuilt; once removed you cannot continue or look back at these conversations, but you can restore them from History'],
   ['…其它 7 项', '…7 other items'],
   ['这是一句没有收录的中文', '这是一句没有收录的中文'],
 ];

@@ -5252,6 +5252,7 @@ function renderRuntimePanel() {
   const live = (state, text, extra = '') => `<div class="perm-live" data-runtime-live data-state="${state}" role="status"><span>${text}</span>${extra}</div>`;
   const relaunchBar = STATE.runtimeRelaunch ? `<div class="perm-live" data-runtime-relaunch data-runtime-live data-state="relaunch" role="status"><span>${t('重新打开 orbit 后生效')}</span><button class="btn btn-primary" data-runtime-action="relaunch" onclick="relaunchApp()">${t('重新打开')}</button></div>` : '';
   const note = status && !status.packaged ? `<p class="perm-note" data-runtime-gorun>${t('这是开发测试版：授权可能算在启动它的终端上。')}</p>`
+    : STATE.runtimeRelaunch === 'stale' ? `<p class="perm-note" data-runtime-stale>${t('若系统设置里开关已开启仍无效，请先选中 orbit 点左下角「-」移除，再点「+」重新添加并重启。')}</p>`
     : status?.adhoc ? `<p class="perm-note" data-runtime-adhoc>${t('这是开发测试版：给已安装 orbit 的授权不会沿用到这里，需要重新添加。')}</p>` : '';
   let html;
   if (guide) {
@@ -5326,6 +5327,7 @@ window.onNativeRuntimeStatus = function(status) {
   const was = sameApp ? runtimeFdaState(previous.readAccess) : '';
   const now = runtimeFdaState(status.readAccess);
   if (was && was !== 'granted' && now === 'granted') STATE.runtimeRelaunch = 'granted';
+  else if (now === 'granted' && STATE.runtimeRelaunch === 'stale') STATE.runtimeRelaunch = '';
   else if (now !== 'granted' && STATE.runtimeSettingsOpened && STATE.runtimeReturned && now === 'denied') STATE.runtimeRelaunch = STATE.runtimeRelaunch || 'stale';
   else if (now !== 'granted' && STATE.runtimeRelaunch === 'granted') STATE.runtimeRelaunch = '';
   renderRuntimeBanner();
@@ -5338,8 +5340,9 @@ function renderRuntimeBanner() {
 }
 
 function openPrivacySettingsForPane(pane) {
-  STATE.runtimeSettingsOpened = true; STATE.runtimeReturned = false;
-  sendNativeBridge({ action: 'openPrivacySettings', pane: ['appManagement', 'filesAndFolders', 'fullDiskAccess'].includes(pane) ? pane : 'fullDiskAccess' });
+  const targetPane = ['appManagement', 'filesAndFolders', 'fullDiskAccess'].includes(pane) ? pane : 'fullDiskAccess';
+  if (targetPane === 'fullDiskAccess') { STATE.runtimeSettingsOpened = true; STATE.runtimeReturned = false; }
+  sendNativeBridge({ action: 'openPrivacySettings', pane: targetPane });
 }
 
 function permissionPaneForPath(rawPath) {

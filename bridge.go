@@ -207,6 +207,10 @@ func (b *NativeBridge) Dispatch(payload map[string]any) error {
 		go func() { pushMeasureResult(requestID, scanner.Shared.MeasurePathFully(path)) }()
 	case "requestRealSystemScan":
 		pushRealSystemScanNow()
+	case "setAISessionRetention":
+		if days, ok := strictIntOf(payload["days"]); ok && scanner.Shared.SetAISessionRetentionDays(days) {
+			pushRealSystemScanNow()
+		}
 	case "requestDiskAnalyze":
 		pushDiskAnalyze(stringOf(payload["path"]), boolOf(payload["refresh"]), stringOf(payload["requestId"]))
 	case "cancelDiskAnalyze":
@@ -734,6 +738,24 @@ func intOf(value any) int {
 		}
 	}
 	return 0
+}
+
+func strictIntOf(value any) (int, bool) {
+	switch number := value.(type) {
+	case int:
+		return number, true
+	case int64:
+		return int(number), true
+	case float64:
+		if float64(int(number)) == number {
+			return int(number), true
+		}
+	case json.Number:
+		if parsed, err := number.Int64(); err == nil {
+			return int(parsed), true
+		}
+	}
+	return 0, false
 }
 
 // stringsOf reads a list of strings out of a decoded JSON payload.

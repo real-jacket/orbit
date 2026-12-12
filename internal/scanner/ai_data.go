@@ -30,10 +30,24 @@ func aiCacheSpecs() []aiDataSpec {
 		{"windsurf", "Windsurf", "Windsurf", "Windsurf", []string{"Windsurf", "windsurf"}},
 		{"chatgpt", "ChatGPT", "ChatGPT", "com.openai.chat", []string{"ChatGPT"}},
 		{"lmstudio", "LM Studio", "LM Studio", "com.lmstudio.lmstudio", []string{"LM Studio", "LMStudio", "lm-studio"}},
+		{"trae", "Trae", "Trae", "Trae", []string{"Trae", "trae"}},
+		{"kiro", "Kiro", "Kiro", "Kiro", []string{"Kiro", "kiro"}},
+		{"cherrystudio", "Cherry Studio", "CherryStudio", "CherryStudio", []string{"Cherry Studio", "CherryStudio"}},
+		{"jan", "Jan", "Jan", "Jan", []string{"Jan", "jan"}},
 	} {
 		var roots []string
 		if tool.cache != "" {
 			roots = append(roots, "~/Library/Caches/"+tool.cache)
+		}
+		switch tool.id {
+		case "trae":
+			roots = append(roots, "~/Library/Caches/com.trae.app")
+		case "kiro":
+			roots = append(roots, "~/Library/Caches/dev.kiro.desktop")
+		case "cherrystudio":
+			roots = append(roots, "~/Library/Caches/com.kangfenmao.CherryStudio")
+		case "jan":
+			roots = append(roots, "~/Library/Caches/jan.ai.app")
 		}
 		for _, name := range []string{"Cache", "Code Cache", "GPUCache", "GraphiteDawnCache", "GPUPersistentCache"} {
 			roots = append(roots, "~/Library/Application Support/"+tool.support+"/"+name)
@@ -80,7 +94,7 @@ func aiCacheSpecs() []aiDataSpec {
 		specs = append(specs, aiDataSpec{
 			spec: CatalogSpec{ID: "ai_" + tool.id + "_logs", Category: tool.name, Name: tool.name + " · 诊断日志", Roots: tool.roots, Tier: "safe",
 				Reason:  "超过 30 天的旧诊断日志，只影响回看旧排障记录，新日志会自动生成",
-				Impact:  "只列出日志目录内最多 40 个已识别普通文件；保留最近 30 天、最新一份、latest 指向的文件及运行中或被打开的日志。不会读取日志内容。",
+				Impact:  "只列出日志目录内最多 200 个已识别普通文件；保留最近 30 天、最新一份、latest 指向的文件及仍被打开的日志。不会读取日志内容。",
 				Rebuild: "新日志会重新生成；旧诊断内容不可重建"},
 			tool: tool.name, band: "诊断日志", owners: tool.owners, logFiles: true,
 		})
@@ -117,29 +131,124 @@ func aiCacheSpecs() []aiDataSpec {
 	return specs
 }
 
-// Resolve preview partitions for every catalog consumer; safety recognizes the same exact leaves without walking.
+// Resolve preview partitions and model subdirectories for every catalog consumer;
+// safety recognizes the same exact leaves without walking.
 func (s *Scanner) aiDataSpecs() []aiDataSpec {
+	if s.aiDataSpecsOnce != nil {
+		cached := s.aiDataSpecsOnce()
+		copied := make([]aiDataSpec, len(cached))
+		copy(copied, cached)
+		return copied
+	}
+	return s.resolveAIDataSpecs()
+}
+
+func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 	specs := aiCacheSpecs()
 	for i, entry := range specs {
-		if !entry.previews {
-			continue
-		}
-		var roots []string
-		for _, raw := range entry.spec.Roots {
-			parent := filepath.Join(s.expand(raw), "Partitions")
-			entries, err := readDirEntries(parent)
-			if err != nil {
-				continue
-			}
-			for _, partition := range entries {
-				if partition.IsDir() && strings.HasPrefix(partition.Name(), "t3code-preview-") {
-					for _, leaf := range []string{"Cache", "Code Cache"} {
-						roots = append(roots, raw+"/Partitions/"+partition.Name()+"/"+leaf)
+		if entry.previews {
+			var roots []string
+			for _, raw := range entry.spec.Roots {
+				parent := filepath.Join(s.expand(raw), "Partitions")
+				entries, err := readDirEntries(parent)
+				if err != nil {
+					continue
+				}
+				for _, partition := range entries {
+					if partition.IsDir() && strings.HasPrefix(partition.Name(), "t3code-preview-") {
+						for _, leaf := range []string{"Cache", "Code Cache"} {
+							roots = append(roots, raw+"/Partitions/"+partition.Name()+"/"+leaf)
+						}
 					}
 				}
 			}
+			specs[i].spec.Roots = roots
+			continue
 		}
-		specs[i].spec.Roots = roots
+		if entry.spec.ID == "ai_huggingface_models" {
+			hfRoot := filepath.Join(s.home, ".cache", "huggingface")
+			if topEntries, err := readDirEntries(hfRoot); err == nil {
+				var models []string
+				tooMany := false
+				for _, item := range topEntries {
+					if isHidden(item.Name()) {
+						continue
+					}
+					if item.Name() == "hub" && item.IsDir() {
+						if hubEntries, err := readDirEntries(filepath.Join(hfRoot, "hub")); err == nil {
+							for _, hubItem := range hubEntries {
+								if isHidden(hubItem.Name()) {
+									continue
+								}
+								models = append(models, "~/.cache/huggingface/hub/"+hubItem.Name())
+								if len(models) > 200 {
+									tooMany = true
+									break
+								}
+							}
+						} else {
+							models = append(models, "~/.cache/huggingface/hub")
+						}
+					} else {
+						models = append(models, "~/.cache/huggingface/"+item.Name())
+					}
+					if tooMany || len(models) > 200 {
+						tooMany = true
+						break
+					}
+				}
+				if !tooMany && len(models) > 0 {
+					specs[i].spec.Roots = models
+				}
+			}
+		} else if entry.spec.ID == "ai_lmstudio_models" {
+			var resolved []string
+			for _, raw := range entry.spec.Roots {
+				base := s.expand(raw)
+				if _, _, gone := s.goneOwner(base); gone {
+					resolved = append(resolved, raw)
+					continue
+				}
+				publishers, err := readDirEntries(base)
+				if err != nil {
+					resolved = append(resolved, raw)
+					continue
+				}
+				var rootModels []string
+				for _, pub := range publishers {
+					if isHidden(pub.Name()) {
+						continue
+					}
+					if !pub.IsDir() {
+						rootModels = append(rootModels, raw+"/"+pub.Name())
+						continue
+					}
+					repos, err := readDirEntries(filepath.Join(base, pub.Name()))
+					if err != nil || len(repos) == 0 {
+						rootModels = append(rootModels, raw+"/"+pub.Name())
+						continue
+					}
+					added := false
+					for _, repo := range repos {
+						if !isHidden(repo.Name()) {
+							rootModels = append(rootModels, raw+"/"+pub.Name()+"/"+repo.Name())
+							added = true
+						}
+					}
+					if !added {
+						rootModels = append(rootModels, raw+"/"+pub.Name())
+					}
+				}
+				if len(rootModels) > 0 && len(rootModels) <= 200 {
+					resolved = append(resolved, rootModels...)
+				} else {
+					resolved = append(resolved, raw)
+				}
+			}
+			if len(resolved) > 0 {
+				specs[i].spec.Roots = resolved
+			}
+		}
 	}
 	return specs
 }
@@ -235,19 +344,21 @@ func (s *Scanner) aiDataCleanupReason(path, root string, entry aiDataSpec, live 
 			return "latest 日志引用无法核验，保持原状"
 		}
 	}
-	processes, err := s.processSnapshot(live)
-	if err != nil || strings.TrimSpace(processes) == "" {
-		return "进程状态未知，不能证明 AI 数据闲置，保持原状"
-	}
-	for _, command := range strings.Split(processes, "\n") {
-		// Case matters: the Claude Desktop app is "Claude", the Claude Code CLI is "claude".
-		name := filepath.Base(strings.TrimSpace(command))
-		if entry.previews && strings.Contains(command, "/T3 Code") && strings.Contains(command, ".app/") {
-			return entry.tool + " 正在运行，暂缓清理"
+	if !entry.logFiles || !keep {
+		processes, err := s.processSnapshot(live)
+		if err != nil || strings.TrimSpace(processes) == "" {
+			return "进程状态未知，不能证明 AI 数据闲置，保持原状"
 		}
-		for _, owner := range entry.owners {
-			if name == owner || strings.HasPrefix(name, owner+" ") || strings.HasPrefix(name, owner+".") || strings.Contains(command, "/"+owner+".app/") {
+		for _, command := range strings.Split(processes, "\n") {
+			// Case matters: the Claude Desktop app is "Claude", the Claude Code CLI is "claude".
+			name := filepath.Base(strings.TrimSpace(command))
+			if entry.previews && strings.Contains(command, "/T3 Code") && strings.Contains(command, ".app/") {
 				return entry.tool + " 正在运行，暂缓清理"
+			}
+			for _, owner := range entry.owners {
+				if name == owner || strings.HasPrefix(name, owner+" ") || strings.HasPrefix(name, owner+".") || strings.Contains(command, "/"+owner+".app/") {
+					return entry.tool + " 正在运行，暂缓清理"
+				}
 			}
 		}
 	}
@@ -290,9 +401,9 @@ func (s *Scanner) scanAIDiagnosticFiles(entry aiDataSpec, claims *catalogClaims)
 			}
 			return files[left].path < files[right].path
 		})
-		if len(files) > 40 {
-			defer recordReadWarning(root, "AI 日志只列出最多 40 个文件；其余未计入本次清理候选")
-			files = files[:40]
+		if len(files) > 200 {
+			defer recordReadWarning(root, "AI 日志只列出最多 200 个文件；其余未计入本次清理候选")
+			files = files[:200]
 		}
 		for _, file := range files {
 			spec.Roots = append(spec.Roots, file.path)

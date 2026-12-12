@@ -46,6 +46,8 @@ type Scanner struct {
 	openSnapshot func(string) (bool, error)
 	// Running app metadata belongs to one scan; the move boundary rereads it.
 	runningAppSnapshot func() ([]appOwner, error)
+	// Per-scan resolved AI data specs (model dirs and preview partitions).
+	aiDataSpecsOnce func() []aiDataSpec
 
 	unitMu    sync.Mutex // guards the short-lived session enumeration cache
 	unitCache []aiSessionUnit

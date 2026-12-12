@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -416,6 +417,27 @@ func TestMenuBarOperationReceiptsReachHiddenPanel(t *testing.T) {
 	for callback := range want {
 		if !seen[callback] {
 			t.Errorf("missing native callback %s", callback)
+		}
+	}
+}
+
+func TestStrictIntOf(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want int
+		ok   bool
+	}{
+		{30, 30, true},
+		{int64(14), 14, true},
+		{float64(90), 90, true},
+		{json.Number("30"), 30, true},
+		{float64(30.5), 0, false},
+		{"30", 0, false},
+		{nil, 0, false},
+	} {
+		got, ok := strictIntOf(tc.in)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("strictIntOf(%#v) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
 }

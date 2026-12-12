@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,12 +20,76 @@ import (
 // of their project, and are not open. Everything else under these roots stays
 // protected.
 const (
-	aiSessionRetention  = 90 * 24 * time.Hour
-	aiSessionKeepNewest = 5
-	aiSessionGroupCap   = 40
-	aiSessionTotalCap   = 300
-	aiSessionWalkCap    = 5000
+	aiSessionDefaultDays = 90
+	aiSessionRetention   = aiSessionDefaultDays * 24 * time.Hour
+	aiSessionKeepNewest  = 5
+	aiSessionGroupCap    = 40
+	aiSessionTotalCap    = 300
+	aiSessionWalkCap     = 5000
 )
+
+var aiSessionRetentionDays atomic.Int32
+
+func aiSettingsPath() string { return filepath.Join(StateDir(), "ai-settings.json") }
+
+// AISessionRetentionDays returns the active retention window in days (14, 30, or 90).
+func AISessionRetentionDays() int {
+	if days := int(aiSessionRetentionDays.Load()); days == 14 || days == 30 || days == 90 {
+		return days
+	}
+	if data, err := os.ReadFile(aiSettingsPath()); err == nil {
+		var cfg struct {
+			SessionRetentionDays int `json:"sessionRetentionDays"`
+		}
+		if json.Unmarshal(data, &cfg) == nil && (cfg.SessionRetentionDays == 14 || cfg.SessionRetentionDays == 30 || cfg.SessionRetentionDays == 90) {
+			aiSessionRetentionDays.Store(int32(cfg.SessionRetentionDays))
+			return cfg.SessionRetentionDays
+		}
+	}
+	aiSessionRetentionDays.Store(aiSessionDefaultDays)
+	return aiSessionDefaultDays
+}
+
+// SetAISessionRetentionDays updates and persists the AI session retention window (14, 30, or 90 days).
+func (s *Scanner) SetAISessionRetentionDays(days int) bool {
+	if days != 14 && days != 30 && days != 90 {
+		return false
+	}
+	if err := os.MkdirAll(StateDir(), 0o755); err != nil {
+		return false
+	}
+	data, err := json.Marshal(map[string]int{"sessionRetentionDays": days})
+	if err != nil {
+		return false
+	}
+	tmp, err := os.CreateTemp(StateDir(), "ai-settings-*.tmp")
+	if err != nil {
+		return false
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	if err := os.Rename(tmpName, aiSettingsPath()); err != nil {
+		_ = os.Remove(tmpName)
+		return false
+	}
+	aiSessionRetentionDays.Store(int32(days))
+	s.unitMu.Lock()
+	s.unitCache = nil
+	s.unitMu.Unlock()
+	return true
+}
+
+func (s *Scanner) aiSessionRetentionDuration() time.Duration {
+	return time.Duration(AISessionRetentionDays()) * 24 * time.Hour
+}
 
 // aiUnitCacheTTL is a var so tests that edit files between calls can turn it off.
 var aiUnitCacheTTL = 10 * time.Second
@@ -133,7 +199,7 @@ func (s *Scanner) aiSessionUnits() []aiSessionUnit {
 }
 
 func (s *Scanner) enumerateAISessionUnits() []aiSessionUnit {
-	cutoff := time.Now().Add(-aiSessionRetention)
+	cutoff := time.Now().Add(-s.aiSessionRetentionDuration())
 	units := []aiSessionUnit{}
 	// expire keeps the newest few per ranking set, whatever the install detection says.
 	expire := func(set []aiSessionUnit) {
@@ -275,10 +341,10 @@ func (s *Scanner) aiSessionCleanupReason(path string, live bool) (string, bool) 
 		}
 	}
 	if found == nil {
-		return "只有超过 90 天未修改、且不属于项目最新会话的单元才能处理；近期会话、凭据与配置保持原状", true
+		return fmt.Sprintf("只有超过 %d 天未修改、且不属于项目最新会话的单元才能处理；近期会话、凭据与配置保持原状", AISessionRetentionDays()), true
 	}
 	for _, member := range found.paths { // the cached list may be seconds old; the files decide
-		if !aiNewestModified(member).Before(time.Now().Add(-aiSessionRetention)) {
+		if !aiNewestModified(member).Before(time.Now().Add(-s.aiSessionRetentionDuration())) {
 			return "会话在列出之后又有修改，保持原状", true
 		}
 	}
@@ -344,8 +410,9 @@ func (s *Scanner) scanAISessions(claims *catalogClaims) []map[string]any {
 		for _, unit := range group {
 			roots = append(roots, unit.paths...)
 		}
+		days := AISessionRetentionDays()
 		oldest, newest := group[0].newest, group[len(group)-1].newest
-		impact := fmt.Sprintf("这些是超过 90 天未修改的 %s 对话历史与资源（%d 个会话单元），不能重建；移除后无法继续或回看对应对话。已保留近 90 天内修改的内容、被进程打开的文件，以及凭据、配置、历史索引、模型与工作树。会移入废纸篓，可在“历史”中还原；默认不选。", tool, len(group))
+		impact := fmt.Sprintf("这些是超过 %d 天未修改的 %s 对话历史与资源（%d 个会话单元），不能重建；移除后无法继续或回看对应对话。已保留近 %d 天内修改的内容、被进程打开的文件，以及凭据、配置、历史索引、模型与工作树。会移入废纸篓，可在“历史”中还原；默认不选。", days, tool, len(group), days)
 		impact += " 每个项目仍保留最新 5 个会话。"
 		if tool == "Codex" {
 			impact += " 移走后 Codex 自己的会话列表或索引可能仍显示这些条目，在从“历史”还原之前无法继续这些会话。"
@@ -356,7 +423,7 @@ func (s *Scanner) scanAISessions(claims *catalogClaims) []map[string]any {
 		}
 		row := view.catalog(CatalogSpec{
 			ID: "ai_sessions:" + tool + ":" + label, Category: tool, Name: tool + " · 过期会话 · " + label, Roots: roots, Tier: "review",
-			Reason: "超过 90 天未修改的对话历史，不能重建；移除后无法继续或回看这些对话，可在“历史”中还原",
+			Reason: fmt.Sprintf("超过 %d 天未修改的对话历史，不能重建；移除后无法继续或回看这些对话，可在“历史”中还原", days),
 			Impact: impact, Rebuild: "对话历史不可重建；废纸篓中可还原",
 		}, claims, nil)
 		if row != nil {
@@ -412,6 +479,10 @@ var aiInstallSpecs = map[string]aiInstall{
 	"Windsurf":              {[]string{"windsurf"}, []string{"Windsurf"}},
 	"ChatGPT":               {nil, []string{"ChatGPT"}},
 	"LM Studio":             {[]string{"lms"}, []string{"LM Studio"}},
+	"Trae":                  {[]string{"trae"}, []string{"Trae"}},
+	"Kiro":                  {[]string{"kiro", "kiro-cli"}, []string{"Kiro"}},
+	"Cherry Studio":         {nil, []string{"Cherry Studio"}},
+	"Jan":                   {nil, []string{"Jan"}},
 	"GitHub Copilot CLI":    {[]string{"copilot"}, nil},
 	"Gemini CLI":            {[]string{"gemini"}, nil},
 	"OpenCode":              {[]string{"opencode"}, nil},

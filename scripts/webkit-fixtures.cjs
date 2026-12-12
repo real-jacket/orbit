@@ -2021,11 +2021,16 @@ add('runtime-relaunch-after-settings',`
   window.dispatchEvent(new Event('focus'));
   answer({});
   qaAssert(!document.querySelector('[data-runtime-relaunch]'),'focus without a Settings visit shows no relaunch');
+  openPrivacySettingsForPane('appManagement');window.dispatchEvent(new Event('focus'));
+  const amRecheck=probeRequests().at(-1);
+  onNativeRuntimeStatus({...permissionStatus,requestId:amRecheck.requestId});
+  qaAssert(!document.querySelector('[data-runtime-stale]'),'returning from App Management settings does not trigger stale FDA guidance');
   __qa.actions=[];permBtn('open-fda').click();window.dispatchEvent(new Event('focus'));
   const recheck=probeRequests().at(-1);
   qaAssert(recheck,'returning to the window re-checks immediately');
   onNativeRuntimeStatus({...permissionStatus,requestId:recheck.requestId});
   qaAssert(liveLine().dataset.state==='relaunch'&&liveLine().textContent.includes('重新打开 orbit 后生效'),'back from Settings with the check still negative, the relaunch line appears');
+  qaAssert(document.querySelector('[data-runtime-stale]')&&fits(),'stale FDA guidance renders and fits inside the runtime sheet');
   delete document.visibilityState;
 `);
 add('runtime-poll-while-open',`

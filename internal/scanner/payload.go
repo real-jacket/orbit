@@ -24,8 +24,9 @@ type FullScanPayload struct {
 	PurgeItems         []map[string]any `json:"purgeItems"`
 	CleanGroups        []map[string]any `json:"cleanGroups"`
 	CleanExcludedRoots []map[string]any `json:"cleanExcludedRoots"`
-	AIMoonBands        []map[string]any `json:"aiMoonBands"`
-	AIExcludedRoots    []map[string]any `json:"aiExcludedRoots"`
+	AIMoonBands            []map[string]any `json:"aiMoonBands"`
+	AIExcludedRoots        []map[string]any `json:"aiExcludedRoots"`
+	AISessionRetentionDays int              `json:"aiSessionRetentionDays"`
 	// HomePath is the absolute home directory. The page cannot expand ~ on its
 	// own, so without it every "move to Trash" in the space analyzer failed.
 	HomePath string `json:"homePath"`
@@ -53,12 +54,13 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 	freeGB, totalGB := s.queryDiskSpace()
 	_, memTotalGB := s.queryMemoryUsage()
 	payload := FullScanPayload{
-		FreeDiskGb:  round2(freeGB),
-		TotalDiskGb: round2(totalGB),
-		MemTotalGb:  round2(memTotalGB),
-		CPUModel:    s.queryCPUModel(),
-		HomePath:    s.home,
-		PurgeRoots:  purgeRoots,
+		FreeDiskGb:             round2(freeGB),
+		TotalDiskGb:            round2(totalGB),
+		MemTotalGb:             round2(memTotalGB),
+		CPUModel:               s.queryCPUModel(),
+		HomePath:               s.home,
+		PurgeRoots:             purgeRoots,
+		AISessionRetentionDays: AISessionRetentionDays(),
 	}
 	// The sections read the disk independently: each keeps its own claims and
 	// shares only locked state (whitelist, read warnings, icon cache), so they
@@ -99,6 +101,7 @@ func (s *Scanner) scanView() *Scanner {
 	snapshot := sync.OnceValue(openFileSnapshot)
 	view.openSnapshot = func(path string) (bool, error) { return snapshot()(path) }
 	view.runningAppSnapshot = sync.OnceValues(func() ([]appOwner, error) { return view.runningAppOwners(true) })
+	view.aiDataSpecsOnce = sync.OnceValue(view.resolveAIDataSpecs)
 	return view
 }
 

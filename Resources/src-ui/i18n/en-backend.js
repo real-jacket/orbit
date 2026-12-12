@@ -59,6 +59,11 @@
     "Windsurf 会话、工作成果与配置保持原状": "Windsurf sessions, work in progress and settings are left untouched",
     "OpenCode 会话数据库、快照与工作成果保持原状": "OpenCode session databases, snapshots and work in progress are left untouched",
     "LM Studio 模型与个人资料保持原状": "LM Studio models and personal data are left untouched",
+    "Trae 项目与个人资料保持原状": "Trae projects and personal data are left untouched",
+    "Kiro 项目与个人资料保持原状": "Kiro projects and personal data are left untouched",
+    "Cherry Studio 对话、密钥与个人配置保持原状": "Cherry Studio chats, keys and personal settings are left untouched",
+    "Jan 本地模型、对话与配置保持原状": "Jan local models, chats and settings are left untouched",
+    "Jan 本地模型与个人资料保持原状": "Jan local models and personal data are left untouched",
     "本地模型与共享资源保持原状": "Local models and shared resources are left untouched",
     "共享模型缓存只检查，请使用模型管理工具按修订处理": "Shared model caches are inspected only; use a model management tool to handle them by revision",
     "本地模型与运行资料保持原状": "Local models and runtime data are left untouched",
@@ -329,7 +334,7 @@
     "进程状态未知，不能证明 AI 数据闲置，保持原状": "Process state unknown, so the AI data can't be shown to be idle; left untouched",
     "无法确认 AI 数据是否仍被打开，保持原状": "Can't tell whether the AI data is still open; left untouched",
     "仍有进程打开这份 AI 数据，保持原状": "A process still has this AI data open; left untouched",
-    "AI 日志只列出最多 40 个文件；其余未计入本次清理候选": "AI logs list at most 40 files; the rest aren't counted as cleanup candidates this time",
+    "AI 日志只列出最多 200 个文件；其余未计入本次清理候选": "AI logs list at most 200 files; the rest aren't counted as cleanup candidates this time",
 
     // ---- ai_sessions.go ----
     "Shell 快照": "Shell snapshots",
@@ -337,7 +342,7 @@
     "任务清单": "Task lists",
     "文件历史": "File history",
     "会话路径无法核验，保持原状": "The session path can't be verified; left untouched",
-    "只有超过 90 天未修改、且不属于项目最新会话的单元才能处理；近期会话、凭据与配置保持原状": "Only units unmodified for over 90 days and not part of a project's latest sessions can be handled; recent sessions, credentials and settings are left untouched",
+    "只有超过 {days} 天未修改、且不属于项目最新会话的单元才能处理；近期会话、凭据与配置保持原状": "Only units unmodified for over {days} days and not part of a project's latest sessions can be handled; recent sessions, credentials and settings are left untouched",
     "会话在列出之后又有修改，保持原状": "The session was modified after it was listed; left untouched",
     "进程状态未知，不能证明会话闲置，保持原状": "Process state unknown, so the session can't be shown to be idle; left untouched",
     "无法确认会话是否仍被打开，保持原状": "Can't tell whether the session is still open; left untouched",
@@ -402,9 +407,9 @@
     "只检查已识别的程序缓存、代码缓存与 GPU 缓存，不包含 Cookies、IndexedDB、Local Storage、会话或模型。工具运行、文件仍被打开或状态不明时保留；处理后可能暂时变慢。": "Only recognized program, code and GPU caches are checked; Cookies, IndexedDB, Local Storage, sessions and models are not included. Kept while the tool is running, a file is still open, or the state is unclear; it may be slower for a while afterwards.",
     "下次运行按需重建": "Rebuilt on demand the next time it runs",
     "超过 30 天的旧诊断日志，只影响回看旧排障记录，新日志会自动生成": "Diagnostic logs older than 30 days; removing them only affects looking back at old troubleshooting records, and new logs are created automatically",
-    "只列出日志目录内最多 40 个已识别普通文件；保留最近 30 天、最新一份、latest 指向的文件及运行中或被打开的日志。不会读取日志内容。": "Lists at most 40 recognized regular files in the log folder; the last 30 days, the newest one, the file latest points to, and logs that are in use or open are kept. Log contents are never read.",
+    "只列出日志目录内最多 200 个已识别普通文件；保留最近 30 天、最新一份、latest 指向的文件及仍被打开的日志。不会读取日志内容。": "Lists at most 200 recognized regular files in the log folder; the last 30 days, the newest one, the file latest points to, and logs that are still open are kept. Log contents are never read.",
     "会话、历史、扩展或模型：可能仍被恢复或共享使用，不能凭年龄或目录名判断可删，只做检查": "Sessions, history, extensions or models may still be resumed or shared, and age or folder name cannot show they are safe to delete; inspect only",
-    "超过 90 天未修改的对话历史，不能重建；移除后无法继续或回看这些对话，可在“历史”中还原": "Conversation history untouched for over 90 days cannot be rebuilt; once removed you cannot continue or look back at these conversations, but you can restore them from History",
+    "超过 {days} 天未修改的对话历史，不能重建；移除后无法继续或回看这些对话，可在“历史”中还原": "Conversation history untouched for over {days} days cannot be rebuilt; once removed you cannot continue or look back at these conversations, but you can restore them from History",
     "仅把勾选的应用、缓存或配置路径移入废纸篓；受保护的路径保留。": "Only the checked app, cache or config paths are moved to the Trash; protected paths are kept.",
     "Go 编译缓存": "Go build cache",
     "TypeScript 类型缓存": "TypeScript type cache",
@@ -810,8 +815,8 @@
   }
 
   // ai_sessions.go impact: base + "each project keeps 5" + optional Codex note + optional hidden-count note.
-  const base = "这些是超过 90 天未修改的 {tool} 对话历史与资源（{n} 个会话单元），不能重建；移除后无法继续或回看对应对话。已保留近 90 天内修改的内容、被进程打开的文件，以及凭据、配置、历史索引、模型与工作树。会移入废纸篓，可在“历史”中还原；默认不选。" + " 每个项目仍保留最新 5 个会话。";
-  const baseEn = "These are {tool} conversation histories and resources unmodified for over 90 days ({n} session {n|unit|units}); they can't be rebuilt, and once removed you can't continue or look back at those conversations. Content modified within the last 90 days, files opened by a process, and credentials, settings, history indexes, models and worktrees are kept. Items go to the Trash and can be restored from “History”; not selected by default. Each project still keeps its latest 5 sessions.";
+  const base = "这些是超过 {days} 天未修改的 {tool} 对话历史与资源（{n} 个会话单元），不能重建；移除后无法继续或回看对应对话。已保留近 {days} 天内修改的内容、被进程打开的文件，以及凭据、配置、历史索引、模型与工作树。会移入废纸篓，可在“历史”中还原；默认不选。" + " 每个项目仍保留最新 5 个会话。";
+  const baseEn = "These are {tool} conversation histories and resources unmodified for over {days} days ({n} session {n|unit|units}); they can't be rebuilt, and once removed you can't continue or look back at those conversations. Content modified within the last {days} days, files opened by a process, and credentials, settings, history indexes, models and worktrees are kept. Items go to the Trash and can be restored from “History”; not selected by default. Each project still keeps its latest 5 sessions.";
   const codexZh = " 移走后 Codex 自己的会话列表或索引可能仍显示这些条目，在从“历史”还原之前无法继续这些会话。";
   const codexEn = " After removal, Codex's own session list or index may still show these entries, and you can't continue those sessions until you restore them from “History”.";
   const hiddenZh = " 另有 {h} 个过期单元未列出，不计入本次候选。";
