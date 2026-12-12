@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.3.36
+
+### 优化
+
+- 同步上游 `tw93/Mole V1.76.0`：支持 Codex Desktop 动态 MCP 沙箱分区缓存（含祖先符号链接校验、双斜杠路径防护与 200 项上限）。
+- 新增 Chromium MV3 扩展配置与脚本缓存保护（移除 `Service Worker/ScriptCache` 缓存候选，防止破坏已安装扩展，同时保留 `CacheStorage` 与历史还原能力）。
+- 新增 Prometheus 数据、Jupyter 运行时、Yarn Berry 缓存、Steam 游戏库/创意工坊及 Playwright MCP 会话目录保护，并补齐原生 Chromium 浏览器缓存与运行保护。
+
 ## 0.3.35
 
 ### 优化
