@@ -86,6 +86,10 @@ func quitAppCompletely() {
 
 // run wires the app up and starts its event loop.
 func run() {
+	// Capture the startup bundle/binary identity before registering the updater
+	// so OnBeforeQuit can reliably detect an in-place bundle swap.
+	startupExecutable()
+
 	// The update window is Sparkle-style and reads releases from the repo in
 	// mygo.json's updates block. Dev builds carry no key, so it only says that
 	// updates are unavailable. No fixed Language: the window follows the app's
@@ -138,9 +142,10 @@ func run() {
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		// When the user quits from the Dock (or presses ⌘Q while the Dock icon
 		// is shown), keep orbit running in the top menu bar instead of exiting.
-		// Explicit menu-bar Quit, relaunch, or OS shutdown while already hidden
-		// in the menu bar proceeds with a real exit.
-		if !allowQuit.Load() && dockVisible.Load() {
+		// Explicit menu-bar Quit, relaunch, updater restart after replacing the
+		// .app bundle on disk, or OS shutdown while already hidden proceeds with
+		// a real exit.
+		if !allowQuit.Load() && dockVisible.Load() && !appBundleUpdatedOnDisk() {
 			e.PreventDefault()
 			enterMenuBarBackground()
 			return

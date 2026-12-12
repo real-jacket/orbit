@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -46,5 +47,72 @@ func TestParseCodeSignatureTellsAdHocFromCertificateBuilds(t *testing.T) {
 	}
 	if id, _ := parseCodeSignature("/tmp/a.app", ""); id != "/tmp/a.app|unsigned" {
 		t.Fatalf("no codesign output: %q", id)
+	}
+}
+
+func TestBundleReplacedOnDiskDetectsUpdaterInstall(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "orbit.app")
+	execPath := filepath.Join(bundle, "Contents", "MacOS", "orbit")
+	plistPath := filepath.Join(bundle, "Contents", "Info.plist")
+	if err := os.MkdirAll(filepath.Dir(execPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(execPath, []byte("v1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plist := func(v string) []byte {
+		return []byte(`<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>` + v + `</string></dict></plist>`)
+	}
+	if err := os.WriteFile(plistPath, plist("0.3.34"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(execPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := info.Sys().(*syscall.Stat_t)
+	snap := execSnapshot{path: execPath, dev: uint64(st.Dev), ino: st.Ino, hasStat: true}
+
+	if bundleReplacedOnDisk(snap, "0.3.34") {
+		t.Fatal("unchanged bundle must not report replaced")
+	}
+	if bundleReplacedOnDisk(execSnapshot{path: "/tmp/go-build123/b001/exe/mole-studio"}, "0.3.34") {
+		t.Fatal("non-.app executable must not report replaced")
+	}
+	// Version bump on disk (updater installed a newer version).
+	if err := os.WriteFile(plistPath, plist("0.3.36"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !bundleReplacedOnDisk(snap, "0.3.34") {
+		t.Fatal("version bump in Info.plist must report replaced")
+	}
+	// Restore version string, then replace the binary atomically (new inode).
+	if err := os.WriteFile(plistPath, plist("0.3.34"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmpBin := execPath + ".new"
+	if err := os.WriteFile(tmpBin, []byte("v2"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpBin, execPath); err != nil {
+		t.Fatal(err)
+	}
+	if !bundleReplacedOnDisk(snap, "0.3.34") {
+		t.Fatal("replaced executable inode must report replaced")
+	}
+	// Launching via an external symlink to Contents/MacOS/orbit must also resolve the bundle.
+	linkPath := filepath.Join(t.TempDir(), "orbit")
+	if err := os.Symlink(execPath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	linkSnap := resolveExecutableSnapshot(linkPath)
+	if bundleReplacedOnDisk(linkSnap, "0.3.34") {
+		t.Fatal("unchanged symlink-launched bundle must not report replaced")
+	}
+	if err := os.WriteFile(plistPath, plist("0.3.37"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !bundleReplacedOnDisk(linkSnap, "0.3.34") {
+		t.Fatal("symlink-launched bundle must detect version bump on disk")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,75 @@ var codeSignature = sync.OnceValues(func() (string, bool) {
 // initCodeIdentity tells the scanner which code identity permission records belong to.
 func initCodeIdentity() {
 	scanner.CodeIdentity, _ = codeSignature()
+	startupExecutable()
+}
+
+var plistShortVersionRe = regexp.MustCompile(`<key>\s*CFBundleShortVersionString\s*</key>\s*<string>([^<]+)</string>`)
+
+type execSnapshot struct {
+	path     string
+	dev, ino uint64
+	hasStat  bool
+}
+
+func resolveExecutableSnapshot(executable string) execSnapshot {
+	if executable == "" {
+		return execSnapshot{}
+	}
+	if realPath, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = realPath
+	}
+	snap := execSnapshot{path: executable}
+	if info, err := os.Stat(executable); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			snap.dev, snap.ino, snap.hasStat = uint64(st.Dev), st.Ino, true
+		}
+	}
+	return snap
+}
+
+var startupExecutable = sync.OnceValue(func() execSnapshot {
+	executable, err := os.Executable()
+	if err != nil {
+		return execSnapshot{}
+	}
+	return resolveExecutableSnapshot(executable)
+})
+
+// bundleReplacedOnDisk reports whether the .app bundle on disk has been replaced
+// since startup (e.g. by the MyGo updater plugin right before calling App.Relaunch).
+func bundleReplacedOnDisk(snap execSnapshot, runningVersion string) bool {
+	if snap.path == "" {
+		return false
+	}
+	appPath := appBundleFromExecutable(snap.path)
+	if !strings.HasSuffix(strings.ToLower(appPath), ".app") {
+		return false
+	}
+	if runningVersion != "" && runningVersion != "dev" {
+		if data, err := os.ReadFile(filepath.Join(appPath, "Contents", "Info.plist")); err == nil {
+			if m := plistShortVersionRe.FindSubmatch(data); len(m) == 2 {
+				diskVersion := strings.TrimSpace(string(m[1]))
+				if diskVersion != "" && diskVersion != runningVersion {
+					return true
+				}
+			}
+		}
+	}
+	if snap.hasStat {
+		if info, err := os.Stat(snap.path); err == nil {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				if uint64(st.Dev) != snap.dev || st.Ino != snap.ino {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func appBundleUpdatedOnDisk() bool {
+	return bundleReplacedOnDisk(startupExecutable(), scanner.BuildVersion)
 }
 
 // relaunchApp starts a detached helper that waits for this process to exit
