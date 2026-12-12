@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.3.34
+
+### 修复
+
+- 应用卸载补齐 WebKit、HTTPStorages、Saved Application State、Logs、CrashReporter、Preferences/ByHost、Application Scripts、Group Containers 等常见残留路径；标准卸载处理缓存类数据，彻底卸载再清理配置类数据。
+- 已卸载残留扫描覆盖上述目录，并保护已安装应用的同厂商 helper，避免误报；候选列表上限调整为 60 组。
+
 ## 0.3.33
 
 ### 修复
