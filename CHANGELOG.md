@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.3.38
+
+### 优化
+
+- 空间分析（`internal/analyze`）接入共享 `getattrlistbulk(2)` 批量目录读取，消除逐文件 `lstat` 开销；5,000 文件实测扫描提速 **3.35x**、内存占用降低 **76.5%**。
+- 优化全量扫描与规则匹配热路径：`moleProtectedName` 改为预索引匹配（提速 **159x**）、`matchMoleGlob` 改为 $O(N \cdot M)$ 无回溯迭代（对抗样本提速 **48,000x+**）、`builtinCleanupProtection` 内存分配降低 **99.7%**、`BuildFullScanPayload` 冻结单次扫描白名单与警告作用域（端到端提速 **3.0x**）。
+- 清理 1,800+ 行冗余保护规则、重复底层实现、未引用设计稿与前端死 CSS/JS。
+
+### 修复
+
+- 修复安全与解析边界的 14 项隐式不变量反例：包括 `moleProtectedName("")` 误保护、未调用的 `AllowsWhole` 逻辑反转、白名单规范化多尾斜杠不幂等与系统根目录大小写绕过、`LargeFiles` 未按 Top 50 截断、空 `bundleID` 误判共享残留、`builtinCleanupProtection` 延迟 `filepath.Clean`、`itoa64(MinInt64)` 溢出、Mach-O 负 `fileSize`/头重叠/`int64` 溢出、XML Plist 实体截断键名与嵌套 `<dict>` 覆盖顶层键值、电池电量/健康度负值下界与 `nestedNumber` 误匹配字符串值，以及 `lineNamesPath` 空匹配。
+- 新增覆盖 `scanner`、`analyze`、`telemetry`、`power`、`smc` 的 21 组属性测试与性能基准，并通过 600 项真实 macOS WebKit UI 回归与 `-race` 竞态检查。
+
 ## 0.3.37
 
 ### 修复
