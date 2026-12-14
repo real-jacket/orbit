@@ -29,14 +29,21 @@ func isArtifactName(name string) bool {
 // isAgentWorktreeArtifact uses the build scanner's names and layout checks,
 // excluding paths nested in another artifact or .git.
 func isAgentWorktreeArtifact(path, home string) bool {
+	if home == "" || len(path) <= len(home)+1 || path[len(home)] != '/' || !strings.HasPrefix(path, home) {
+		return false
+	}
 	if scratch := swiftPMOutputRoot(path); scratch != "" {
 		path = scratch
 	}
+	if len(path) <= len(home)+1 || path[len(home)] != '/' || !strings.HasPrefix(path, home) {
+		return false
+	}
+	homeRel := path[len(home)+1:]
 	for _, wt := range agentWorktreeRoots {
-		tail, ok := strings.CutPrefix(path, filepath.Join(home, wt.root)+"/")
-		if !ok {
+		if len(homeRel) <= len(wt.root)+1 || homeRel[len(wt.root)] != '/' || !strings.HasPrefix(homeRel, wt.root) {
 			continue
 		}
+		tail := homeRel[len(wt.root)+1:]
 		name := filepath.Base(path)
 		if (!isArtifactName(name) && (isBundleDir(name) || !hasCacheDirTag(path))) || !artifactShape(path, name) {
 			return false
@@ -58,12 +65,16 @@ func isAgentWorktreeArtifact(path, home string) bool {
 // isAgentWorktreeRoot is a path-only test: path is a worktree checkout, one or
 // two levels below the agent's worktrees folder. Git is verified separately.
 func isAgentWorktreeRoot(path, home string) bool {
+	if home == "" || len(path) <= len(home)+1 || path[len(home)] != '/' || !strings.HasPrefix(path, home) {
+		return false
+	}
+	homeRel := path[len(home)+1:]
 	for _, wt := range agentWorktreeRoots {
-		tail, ok := strings.CutPrefix(path, filepath.Join(home, wt.root)+"/")
-		if !ok {
+		if len(homeRel) <= len(wt.root)+1 || homeRel[len(wt.root)] != '/' || !strings.HasPrefix(homeRel, wt.root) {
 			continue
 		}
-		n := len(strings.Split(tail, "/"))
+		tail := homeRel[len(wt.root)+1:]
+		n := strings.Count(tail, "/") + 1
 		return n == 1 || n == 2
 	}
 	return false

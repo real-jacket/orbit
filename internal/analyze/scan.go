@@ -431,6 +431,7 @@ type treeScanner struct {
 	large   []LargeFile
 
 	progressMu      sync.Mutex
+	progressTicks   atomic.Int64
 	lastReportFiles int64
 	lastReportAt    time.Time
 }
@@ -815,6 +816,10 @@ func (s *treeScanner) reportProgress(path string) {
 	if s.opts.Progress == nil {
 		return
 	}
+	// Fast path: avoid locking progressMu and calling time.Now() on every single file.
+	if s.progressTicks.Add(1)&255 != 0 {
+		return
+	}
 	files := s.files.Load()
 	now := time.Now()
 	s.progressMu.Lock()
@@ -901,6 +906,9 @@ func (s *treeScanner) largeSnapshot() []LargeFile {
 		}
 		return files[i].Path < files[j].Path
 	})
+	if len(files) > maxLargeFiles {
+		files = files[:maxLargeFiles]
+	}
 	return files
 }
 

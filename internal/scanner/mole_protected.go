@@ -1,7 +1,6 @@
 package scanner
 
 import (
-	"regexp"
 	"strings"
 )
 
@@ -27,121 +26,82 @@ tcc
 notification*
 accessibility*
 universalaccess*
-HIToolbox*
+hitoolbox*
 *inputmethod*
-*InputMethod*
-*IME
+*ime
 textinput*
-TextInput*
 keyboard*
-Keyboard*
 inputsource*
-InputSource*
 keylayout*
-KeyLayout*
-GlobalPreferences
-org.pqrs.Karabiner*
+globalpreferences
+org.pqrs.karabiner*
 com.jetbrains.*
-JetBrains*
+jetbrains*
 com.microsoft.*
 com.visualstudio.*
 com.sublimetext.*
 com.sublimehq.*
-Cursor
-Claude
-ChatGPT
+cursor
+claude
+chatgpt
 com.openai.codex
-Codex
+codex
 codex-runtimes
-Ollama
-com.clash.app
+ollama
 com.nssurge.*
 com.v2ray.*
 com.clash.*
-ClashX*
-Surge*
-Shadowrocket*
-Quantumult*
+clashx*
+surge*
+shadowrocket*
+quantumult*
 clash-*
-Clash-*
 clash.*
-Clash.*
 clash_*
 *clash-verge*
-*Clash-Verge*
 clashverge*
-ClashVerge*
 com.docker.*
 com.getpostman.*
 com.insomnia.*
-.GlobalPreferences
+.globalpreferences
 *-clash
-*-Clash
 *.inputmethod
-*.InputMethod
 *1dot1dot1dot1*
-*Aerial.saver*
+*aerial.saver*
 *amnezia*
-*Amnezia*
 *backblaze*
 *box.desktop*
-*clash-verge*
-*Clash-Verge*
 *cloudflare*warp*
 *dropbox*
 *expressvpn*
 *fliqlo*
-*Fliqlo*
-*GoogleDrive*
+*googledrive*
 *hiddify*
-*Hiddify*
-*IME
 *loon*
-*Loon*
 *mullvad*
 *nekoray*
 *nordvpn*
-*OneBox*
-*OneDrive*
+*onebox*
+*onedrive*
 *openvpn*
-*OpenVPN*
 *privateinternetaccess*
 *protonvpn*
 *quantumult*
-*ShadowsocksX-NG*
+*shadowsocksx-ng*
 *sing-box*
 *surfshark*
 *surge*
-*Surge*
 *tailscale*
 *v2box*
-*V2Box*
 *v2ray*
-*V2Ray*
 *windscribe*
 *wireguard*
-*WireGuard*
 *zerotier*
-abnerworks.Typora
-accessibility*
-app.cotypist.Cotypist
-app.legcord.Legcord
-backgroundtaskmanagementagent
-bluetooth*
+abnerworks.typora
+app.cotypist.cotypist
+app.legcord.legcord
 chat.openai.com.*
-ChatGPT
-clash_*
-clash-*
-Clash-*
-clash.*
-Clash.*
-clashverge*
-ClashVerge*
-ClashX*
-Claude
 co.supertool.chatbox
-Codex
-codex-runtimes
 com.1password.*
 com.activity-indicator.app
 com.adobe.*
@@ -151,128 +111,43 @@ com.affinitypublisher.*
 com.agilebits.*
 com.airmail.*
 com.airtable.airtable
-com.alibaba.AliLang.osx
-com.alibaba.alilang3.osx.ShipIt
-com.alibaba.AlilangMgr.QueryNetworkInfo
-com.alibaba.DingTalkMac
+com.alibaba.alilang.osx
+com.alibaba.alilang3.osx.shipit
+com.alibaba.alilangmgr.querynetworkinfo
+com.alibaba.dingtalkmac
 com.amazon.drive
-com.amethyst.Amethyst
+com.amethyst.amethyst
 com.anthropic.claude*
 com.any.do.*
 com.anydesk.*
-com.apple.ActivityMonitor
-com.apple.AddressBook
 com.apple.airport*
-com.apple.apps.launcher
-com.apple.AppStore
-com.apple.audio.AudioMIDISetup
-com.apple.Automator
 com.apple.backgroundtaskmanagement*
-com.apple.backup.launcher
-com.apple.bird
-com.apple.BKAgentService
-com.apple.Bluetooth*
-com.apple.BluetoothFileExchange
-com.apple.bootcampassistant
-com.apple.BootCampAssistant
-com.apple.calculator
-com.apple.CharacterPicker*
-com.apple.Chess
-com.apple.clock
+com.apple.bluetooth*
+com.apple.characterpicker*
 com.apple.cloudd*
-com.apple.CloudDocs*
-com.apple.ColorSyncUtility
-com.apple.Console
+com.apple.clouddocs*
 com.apple.controlcenter*
 com.apple.coreservices*
-com.apple.CoreServices*
-com.apple.Dictionary
-com.apple.DigitalColorMeter
-com.apple.DirectoryUtility
-com.apple.DiskUtility
-com.apple.dock
-com.apple.dt.Xcode
-com.apple.exposelauncher
-com.apple.FaceTime
-com.apple.finder
-com.apple.findmy
-com.apple.FontBook
 com.apple.frameworks*
-com.apple.freeform
-com.apple.games
-com.apple.GenerativePlaygroundApp
-com.apple.grapher
-com.apple.helpviewer
-com.apple.Home
-com.apple.iBooks
-com.apple.iBooksX
-com.apple.iCal
-com.apple.iCloud*
-com.apple.Image_Capture
+com.apple.icloud*
 com.apple.inputmethod.*
 com.apple.inputsource*
 com.apple.installer*
-com.apple.journal
 com.apple.keychain*
-com.apple.KeychainAccess
 com.apple.loginitems*
-com.apple.loginwindow
-com.apple.Magnifier
-com.apple.mail
-com.apple.Maps
 com.apple.metadata*
-com.apple.MigrateAssistant
-com.apple.mobilephone
-com.apple.MobileSMS
-com.apple.MobileSoftwareUpdate*
-com.apple.Music
-com.apple.NetworkUtility
-com.apple.news
-com.apple.Notes
-com.apple.notificationcenterui
-com.apple.Passwords
-com.apple.PhotoBooth
-com.apple.Photos
-com.apple.podcasts
-com.apple.PressAndHold*
-com.apple.Preview
-com.apple.print.PrinterProxy
-com.apple.printcenter
-com.apple.QuickTimePlayerX
-com.apple.RAIDUtility
-com.apple.reminders
-com.apple.Safari
-com.apple.ScreenContinuity
-com.apple.ScreenSharing
-com.apple.screenshot.launcher
-com.apple.ScriptEditor2
+com.apple.mobilesoftwareupdate*
+com.apple.pressandhold*
 com.apple.security*
-com.apple.SecurityAgent
 com.apple.securityd*
-com.apple.Settings*
+com.apple.settings*
 com.apple.sfl*
 com.apple.sharedfilelist*
-com.apple.shortcuts
-com.apple.siri.launcher
-com.apple.SoftwareUpdate*
-com.apple.Spotlight
-com.apple.Stickies
-com.apple.stocks
-com.apple.systempreferences
+com.apple.softwareupdate*
 com.apple.systempreferences*
-com.apple.SystemProfiler
-com.apple.SystemSettings
-com.apple.SystemUIServer
-com.apple.Terminal
-com.apple.TextEdit
-com.apple.TextInput*
+com.apple.textinput*
 com.apple.trustd*
-com.apple.TV
-com.apple.VoiceMemos
-com.apple.VoiceOverUtility
-com.apple.weather
-com.apple.WiFi*
-com.apple.Xcode.CloudDocuments
+com.apple.wifi*
 com.asana.nativeapp
 com.authy.*
 com.autodesk.*
@@ -282,114 +157,105 @@ com.backblaze.*
 com.baidu.inputmethod.*
 com.bear-writer.*
 com.binaryfruit.*
-com.binarynights.ForkLift*
+com.binarynights.forklift*
 com.bitwarden.*
 com.bjango.istatmenus*
 com.blackmagic-design.*
-com.blacktree.Quicksilver
+com.blacktree.quicksilver
 com.bohemiancoding.*
 com.box.desktop*
 com.bresink.system-toolkit.*
-com.canva.CanvaDesktop
-com.CharlesProxy.*
-com.charlesproxy.charles
+com.canva.canvadesktop
+com.charlesproxy.*
 com.cisco.webexmeetings
 com.citrix.*
-com.clash.*
 com.cleanshot.*
 com.clickup.*
 com.colliderli.iina
-com.contextual.Contexts
-com.coteditor.CotEditor
+com.contextual.contexts
+com.coteditor.coteditor
 com.crowdstrike.*
 com.culturedcode.*
-com.cyberduck.Cyberduck
+com.cyberduck.cyberduck
 com.daisydiskapp.*
 com.dashlane.*
 com.dayoneapp.*
 com.dbeaver.*
-com.dbvis.DbVisualizer
+com.dbvis.dbvisualizer
 com.devmate.*
-com.DigiDNA.iMazing*
+com.digidna.imazing*
 com.displaylink.*
 com.divamgupta.diffusionbee
 com.divisiblebyzero.*
-com.docker.docker
-com.drawthings.DrawThings
+com.drawthings.drawthings
 com.dropbox.*
 com.droplr.droplr-mac
-com.eggerapps.Sequel-Pro
-com.evernote.Evernote
+com.eggerapps.sequel-pro
+com.evernote.evernote
 com.exafunction.windsurf
 com.fabfilter.*
-com.fig.Fig
+com.fig.fig
 com.figma.*
-com.fork.Fork
+com.fork.fork
 com.framerx.*
-com.freemacsoft.AppCleaner
-com.fujitsu.pfu.ScanSnap*
+com.freemacsoft.appcleaner
+com.fujitsu.pfu.scansnap*
 com.gaosun.eul
 com.getdropbox.*
 com.getkap.*
 com.getpaw.*
-com.git-tower.Tower*
-com.gitfox.GitFox
-com.github.GitHubDesktop
-com.github.Gitify
+com.git-tower.tower*
+com.gitfox.gitfox
+com.github.githubdesktop
+com.github.gitify
 com.github.wez.wezterm
-com.goodnotes.GoodNotes
+com.goodnotes.goodnotes
 com.google.chrome_remote_desktop*
-com.google.GoogleDrive
+com.google.googledrive
 com.google.keystone*
 com.googlecode.iterm2
 com.googlecode.rimeime.*
 com.grandperspectiv.*
-com.happenapps.Quitter
+com.happenapps.quitter
 com.hegenberg.*
-com.hnc.Discord
+com.hnc.discord
 com.huggingface.huggingchat
-com.hyper.Hyper
+com.hyper.hyper
 com.ibm.spss.*
-com.if.Amphetamine
+com.if.amphetamine
 com.inkdrop.*
 com.invisionapp.*
 com.izotope.*
-com.jetbrains.*
-com.JohnCoates.Aerial*
-com.kap.Kap
+com.johncoates.aerial*
+com.kap.kap
 com.keepassx.*
-com.knollsoft.Hookshot
-com.knollsoft.Rectangle
+com.knollsoft.hookshot
+com.knollsoft.rectangle
 com.koingdev.*
 com.kolide.*
 com.konghq.insomnia
 com.lasersoft-imaging.*
 com.lastpass.*
-com.lightheadsw.Caffeine
+com.lightheadsw.caffeine
 com.linear.linear
 com.linearity.curve
-com.linebreak.CloudApp
+com.linebreak.cloudapp
 com.literatureandlatte.*
 com.lmstudio.lmstudio
 com.logmein.*
 com.logseq.logseq
-com.luckymarmot.Paw
+com.luckymarmot.paw
 com.lwouis.alt-tab-macos
 com.macitbetter.*
 com.macpaw.*
-com.macromates.TextMate
+com.macromates.textmate
 com.manytricks.*
-com.manytricks.Butler
-com.marginnote.MarginNote*
+com.marginnote.marginnote*
 com.mathworks.*
 com.maxon.cinema4d
-com.mediaatelier.MenuMeters
-com.microsoft.OneDrive*
-com.microsoft.SyncReporter
+com.mediaatelier.menumeters
+com.microsoft.onedrive*
 com.microsoft.teams*
-com.microsoft.to-do
-com.microsoft.VSCode
-com.microsoft.VSCodeInsiders
 com.mizage.divvy
 com.monday.desktop
 com.mongodb.compass
@@ -398,24 +264,22 @@ com.native-instruments.*
 com.navicat.*
 com.nektony.*
 com.netease.163music
-com.noodlesoft.Hazel
+com.noodlesoft.hazel
 com.notion.id
-com.nssurge.surge-mac
 com.obsidianapp.screenrecorder
 com.ollama.ollama
 com.omnigroup.omnidisksweeper
-com.omnigroup.OmniFocus*
-com.omnigroup.OmniOutliner*
+com.omnigroup.omnifocus*
+com.omnigroup.omnioutliner*
 com.onenote.mac
 com.openai.chat*
-com.openai.codex
-com.orbstack.OrbStack
+com.orbstack.orbstack
 com.paceap.*
-com.paddle.Paddle*
-com.panic.Nova
+com.paddle.paddle*
+com.panic.nova
 com.panic.transmit*
 com.parallels.desktop.*
-com.perplexity.Perplexity
+com.perplexity.perplexity
 com.pgadmin.pgadmin4
 com.pilotmoon.scroll-reverser
 com.pixelmatorteam.*
@@ -429,56 +293,53 @@ com.quicken.*
 com.quora.poe.electron
 com.raycast-x.*
 com.raycast.*
-com.readdle.smartemail-Mac
+com.readdle.smartemail-mac
 com.realvnc.*
-com.redis.RedisInsight
-com.reflect.ReflectApp
+com.redis.redisinsight
+com.reflect.reflectapp
 com.reincubate.camo
-com.ringcentral.RingCentral
+com.ringcentral.ringcentral
 com.roamresearch.*
-com.runningwithcrayons.Alfred
+com.runningwithcrayons.alfred
 com.sas.*
 com.sequel-ace.*
 com.sequelpro.*
-com.setapp.DesktopClient
+com.setapp.desktopclient
 com.shirtpocket.*
 com.sketchup.*
 com.skype.skype
-com.slack.Slack
+com.slack.slack
 com.sogou.inputmethod.*
 com.spotify.client
 com.stairways.keyboardmaestro.*
 com.stata.*
-com.sublimehq.*
 com.sublimemerge
-com.sublimetext.*
-com.surteesstudios.Bartender
+com.surteesstudios.bartender
 com.synology.*
 com.tableausoftware.*
 com.teamviewer.*
 com.techsmith.camtasia*
 com.techsmith.snagit*
-com.telerik.Fiddler
-com.tencent.inputmethod.QQInput
+com.telerik.fiddler
+com.tencent.inputmethod.qqinput
 com.tencent.qq
-com.tencent.xinWeChat
+com.tencent.xinwechat
 com.termius-dmg
 com.ticktick.*
 com.tinyapp.*
 com.tinyspeck.slackmacgap
 com.todesktop.*
 com.todoist.*
-com.torusknot.SourceTreeNotMAS
+com.torusknot.sourcetreenotmas
 com.trello.trello
 com.tunabellysoftware.*
-com.tunabellysoftware.ScreenFloat
 com.typora.*
 com.ulyssesapp.*
 com.uranusjr.macdown
 com.usebruno.app
-com.utmapp.UTM
+com.utmapp.utm
 com.vagrant.*
-com.valentina-db.Valentina-Studio
+com.valentina-db.valentina-studio
 com.visualstudio.code.*
 com.vmware.fusion
 com.wireguard.*
@@ -487,89 +348,156 @@ com.xnipapp.xnip
 com.yubico.*
 com.zeplin.*
 com.zerotier.*
-Cursor
-dev.kdrag0n.MacVirt
+dev.kdrag0n.macvirt
 dev.orbstack.*
-dev.orbstack.OrbStack
-dev.warp.Warp-Stable
-dock
-eu.exelban.Stats
-finder
-Firefox
-Gemini
-GlobalPreferences
-HIToolbox*
+dev.warp.warp-stable
+eu.exelban.stats
+firefox
+gemini
 homebrew.mxcl.*
 im.rime.*
-inputsource*
-InputSource*
 io.alacritty
-io.filezilla.FileZilla
+io.filezilla.filezilla
 io.mpv
 io.tailscale.*
-iZotope
-JetBrains*
-keyboard*
-Keyboard*
-keychain*
-keylayout*
-KeyLayout*
-LM Studio
-loginwindow
+izotope
+lm studio
 md.obsidian
 mihomo*
 net.cindori.sensei
 net.kovidgoyal.kitty
-net.matthewpalmer.Vanilla
+net.matthewpalmer.vanilla
 net.openvpn.*
 net.shinyfrog.bear
 net.telestream.screenflow*
-net.whatsapp.WhatsApp
-network*
-notification*
+net.whatsapp.whatsapp
 notion.id
-Ollama
 org.amnezia.*
 org.chromium.chromoting*
 org.keepassx.*
 org.keepassxc.*
 org.mozilla.*
-org.pqrs.Karabiner-Elements
 org.rstudio.*
-org.sparkle-project.Sparkle*
+org.sparkle-project.sparkle*
 org.telegram.desktop
 org.videolan.vlc
-org.virtualbox.app.VirtualBox
+org.virtualbox.app.virtualbox
 org.xquartz.*
 page.jan.jan
-ru.keepcoder.Telegram
-safari
-security*
+ru.keepcoder.telegram
 sh.brew.*
-systempreferences
-tcc
-textinput*
-TextInput*
 tv.plex.player.desktop
-universalaccess*
 us.zoom.updater*
 us.zoom.xos
-wifi*
-ws.agile.*
-`, "\n")
+ws.agile.*`, "\n")
 
-var moleProtectedRegexp = func() *regexp.Regexp {
-	parts := make([]string, 0, len(moleProtectedGlobs))
-	for _, glob := range moleProtectedGlobs {
-		parts = append(parts, strings.ReplaceAll(regexp.QuoteMeta(glob), `\*`, `.*`))
+type moleProtectedIndex struct {
+	exact        map[string]struct{}
+	prefixByByte [256][]string
+	suffixes     []string
+	contains     []string
+	complex      []string
+}
+
+var moleProtectedMatcher = func() moleProtectedIndex {
+	idx := moleProtectedIndex{exact: make(map[string]struct{}, 256)}
+	seenPrefix := map[string]struct{}{}
+	seenSuffix := map[string]struct{}{}
+	seenContains := map[string]struct{}{}
+	seenComplex := map[string]struct{}{}
+	var prefixes []string
+
+	for _, raw := range moleProtectedGlobs {
+		g := strings.ToLower(strings.TrimSpace(raw))
+		if g == "" {
+			continue
+		}
+		stars := strings.Count(g, "*")
+		switch {
+		case stars == 0:
+			idx.exact[g] = struct{}{}
+		case stars == 1 && strings.HasSuffix(g, "*"):
+			p := g[:len(g)-1]
+			if p == "" {
+				continue
+			}
+			if _, ok := seenPrefix[p]; !ok {
+				seenPrefix[p] = struct{}{}
+				prefixes = append(prefixes, p)
+				idx.prefixByByte[p[0]] = append(idx.prefixByByte[p[0]], p)
+			}
+		case stars == 1 && strings.HasPrefix(g, "*"):
+			s := g[1:]
+			if _, ok := seenSuffix[s]; !ok {
+				seenSuffix[s] = struct{}{}
+				idx.suffixes = append(idx.suffixes, s)
+			}
+		case stars == 2 && strings.HasPrefix(g, "*") && strings.HasSuffix(g, "*"):
+			c := g[1 : len(g)-1]
+			if _, ok := seenContains[c]; !ok {
+				seenContains[c] = struct{}{}
+				idx.contains = append(idx.contains, c)
+			}
+		default:
+			if _, ok := seenComplex[g]; !ok {
+				seenComplex[g] = struct{}{}
+				idx.complex = append(idx.complex, g)
+			}
+		}
 	}
-	return regexp.MustCompile(`^(?:` + strings.Join(parts, "|") + `)$`)
+	// Prune exact entries already covered by a prefix (e.g. com.apple.* covers 50+ com.apple.X entries).
+	for k := range idx.exact {
+		for _, p := range prefixes {
+			if strings.HasPrefix(k, p) {
+				delete(idx.exact, k)
+				break
+			}
+		}
+	}
+	return idx
 }()
+
+func fastLowerASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || c >= 0x80 {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
 
 // moleProtectedName is should_protect_data asked for the name and for its
 // lowercase form, as Mole's Application Support pass does.
 func moleProtectedName(name string) bool {
-	return moleProtectedRegexp.MatchString(name) || moleProtectedRegexp.MatchString(strings.ToLower(name))
+	if name == "" {
+		return false
+	}
+	lower := fastLowerASCII(name)
+	if _, ok := moleProtectedMatcher.exact[lower]; ok {
+		return true
+	}
+	for _, p := range moleProtectedMatcher.prefixByByte[lower[0]] {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	for _, s := range moleProtectedMatcher.suffixes {
+		if strings.HasSuffix(lower, s) {
+			return true
+		}
+	}
+	for _, c := range moleProtectedMatcher.contains {
+		if strings.Contains(lower, c) {
+			return true
+		}
+	}
+	for _, g := range moleProtectedMatcher.complex {
+		if matchMoleGlob(g, lower) {
+			return true
+		}
+	}
+	return false
 }
 
 // Ported from tw93/Mole V1.70.0 lib/core/app_protection.sh is_critical_system_component

@@ -18,7 +18,63 @@ type aiDataSpec struct {
 	previews bool
 }
 
+var staticAICacheSpecs = buildAICacheSpecs()
+
+type aiCleanupRule struct {
+	entry    aiDataSpec
+	rel      string
+	relLower string
+}
+
+var (
+	staticAICleanupRules = func() []aiCleanupRule {
+		var out []aiCleanupRule
+		for _, entry := range staticAICacheSpecs {
+			if entry.spec.Tier == "protected" {
+				continue
+			}
+			for _, raw := range entry.spec.Roots {
+				rel := strings.TrimPrefix(raw, "~/")
+				out = append(out, aiCleanupRule{entry: entry, rel: rel, relLower: strings.ToLower(rel)})
+			}
+		}
+		return out
+	}()
+	staticAICodexEntry = func() aiDataSpec {
+		for _, entry := range staticAICacheSpecs {
+			if entry.spec.ID == "ai_codex_cache" {
+				return entry
+			}
+		}
+		return aiDataSpec{}
+	}()
+	staticAILogRoots = func() []struct{ rel, relLower string } {
+		var out []struct{ rel, relLower string }
+		for _, entry := range staticAICacheSpecs {
+			if !entry.logFiles {
+				continue
+			}
+			for _, raw := range entry.spec.Roots {
+				rel := strings.TrimPrefix(raw, "~/")
+				out = append(out, struct{ rel, relLower string }{rel: rel, relLower: strings.ToLower(rel)})
+			}
+		}
+		return out
+	}()
+)
+
 func aiCacheSpecs() []aiDataSpec {
+	out := make([]aiDataSpec, len(staticAICacheSpecs))
+	for i, s := range staticAICacheSpecs {
+		if len(s.spec.Roots) > 0 {
+			s.spec.Roots = append([]string(nil), s.spec.Roots...)
+		}
+		out[i] = s
+	}
+	return out
+}
+
+func buildAICacheSpecs() []aiDataSpec {
 	var specs []aiDataSpec
 	for _, tool := range []struct {
 		id, name, support, cache string
@@ -309,44 +365,53 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 
 func aiCleanupData(path, home string) (aiDataSpec, string, bool) {
 	path = filepath.Clean(path)
-	for _, entry := range aiCacheSpecs() {
-		if entry.spec.Tier == "protected" {
-			continue
-		}
-		for _, raw := range entry.spec.Roots {
-			root := filepath.Join(home, strings.TrimPrefix(raw, "~/"))
-			if entry.previews {
-				if !withinPath(path, root) || len(path) <= len(root) {
-					continue
-				}
-				parts := strings.Split(path[len(root)+1:], string(filepath.Separator))
-				if len(parts) < 3 || !strings.EqualFold(parts[0], "Partitions") || !strings.HasPrefix(strings.ToLower(parts[1]), "t3code-preview-") || !strings.EqualFold(parts[2], "Cache") && !strings.EqualFold(parts[2], "Code Cache") {
-					continue
-				}
-				root = filepath.Join(root, parts[0], parts[1], parts[2])
+	if home == "" || !withinPath(path, home) || len(path) <= len(home)+1 {
+		return aiDataSpec{}, "", false
+	}
+	relPath := path[len(home)+1:]
+	relLower := strings.ToLower(relPath)
+	for _, r := range staticAICleanupRules {
+		if r.entry.previews {
+			if !relWithin(relLower, r.relLower) || len(relPath) <= len(r.rel) {
+				continue
 			}
-			if entry.logFiles {
-				if filepath.Dir(path) == root && aiDiagnosticName(filepath.Base(path), entry.tool) {
-					return entry, root, true
-				}
-			} else if withinPath(path, root) {
-				return entry, root, true
+			parts := strings.Split(relPath[len(r.rel)+1:], string(filepath.Separator))
+			if len(parts) < 3 || !strings.EqualFold(parts[0], "Partitions") || !strings.HasPrefix(strings.ToLower(parts[1]), "t3code-preview-") || !strings.EqualFold(parts[2], "Cache") && !strings.EqualFold(parts[2], "Code Cache") {
+				continue
 			}
+			root := filepath.Join(home, r.rel, parts[0], parts[1], parts[2])
+			return r.entry, root, true
 		}
-		if entry.spec.ID == "ai_codex_cache" {
-			cachesBase := filepath.Join(home, "Library", "Caches")
-			partRoot := filepath.Join(cachesBase, "Codex", "Default", "Partitions")
-			if withinPath(path, partRoot) && len(path) > len(partRoot) {
-				parts := strings.Split(path[len(partRoot)+1:], string(filepath.Separator))
-				if len(parts) >= 2 && appDataComponent(parts[0]) && !isHidden(parts[0]) && (strings.EqualFold(parts[1], "Cache") || strings.EqualFold(parts[1], "Code Cache")) {
-					if isRealDirChain(cachesBase, "Codex", "Default", "Partitions", parts[0], parts[1]) {
-						return entry, filepath.Join(partRoot, parts[0], parts[1]), true
+		if r.entry.logFiles {
+			if len(relPath) > len(r.rel)+1 && relPath[len(r.rel)] == filepath.Separator && strings.EqualFold(relPath[:len(r.rel)], r.rel) {
+				rest := relPath[len(r.rel)+1:]
+				if !strings.ContainsRune(rest, filepath.Separator) && aiDiagnosticName(rest, r.entry.tool) {
+					root := filepath.Join(home, r.rel)
+					if filepath.Dir(path) == root {
+						return r.entry, root, true
 					}
 				}
+			}
+		} else if relWithin(relLower, r.relLower) {
+			return r.entry, filepath.Join(home, r.rel), true
+		}
+	}
+	const codexPartRel = "library/caches/codex/default/partitions"
+	if relWithin(relLower, codexPartRel) && len(relPath) > len(codexPartRel)+1 {
+		cachesBase := filepath.Join(home, "Library", "Caches")
+		partRoot := filepath.Join(cachesBase, "Codex", "Default", "Partitions")
+		parts := strings.Split(relPath[len(codexPartRel)+1:], string(filepath.Separator))
+		if len(parts) >= 2 && appDataComponent(parts[0]) && !isHidden(parts[0]) && (strings.EqualFold(parts[1], "Cache") || strings.EqualFold(parts[1], "Code Cache")) {
+			if isRealDirChain(cachesBase, "Codex", "Default", "Partitions", parts[0], parts[1]) {
+				return staticAICodexEntry, filepath.Join(partRoot, parts[0], parts[1]), true
 			}
 		}
 	}
 	return aiDataSpec{}, "", false
+}
+
+func relWithin(relLower, rootLower string) bool {
+	return relLower == rootLower || (len(relLower) > len(rootLower) && relLower[len(rootLower)] == filepath.Separator && strings.HasPrefix(relLower, rootLower))
 }
 
 func aiDiagnosticName(name, tool string) bool {

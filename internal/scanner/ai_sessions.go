@@ -118,12 +118,15 @@ type aiSessionUnit struct {
 // aiSessionShape is the path-only test for "could be an expired unit member".
 // It never permits a path by itself; aiSessionCleanupReason decides.
 func aiSessionShape(path, home string) bool {
+	if home == "" || len(path) <= len(home)+1 || path[len(home)] != '/' || !strings.HasPrefix(path, home) {
+		return false
+	}
+	homeRel := path[len(home)+1:]
 	rel := func(root string) []string {
-		tail, ok := strings.CutPrefix(path, filepath.Join(home, root)+"/")
-		if !ok || tail == "" {
+		if len(homeRel) <= len(root)+1 || homeRel[len(root)] != '/' || !strings.HasPrefix(homeRel, root) {
 			return nil
 		}
-		return strings.Split(tail, "/")
+		return strings.Split(homeRel[len(root)+1:], "/")
 	}
 	if p := rel(".codex/sessions"); len(p) == 4 {
 		return aiYearName.MatchString(p[0]) && aiTwoDigitName.MatchString(p[1]) && aiTwoDigitName.MatchString(p[2]) && aiCodexRollout.MatchString(p[3])

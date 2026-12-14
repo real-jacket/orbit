@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -160,79 +161,23 @@ func formatBytes(bytes int64) string {
 	return formatFloat(mb, 0) + " MB"
 }
 
-// formatFloat formats v with the given number of decimals, as printf's %.*f
-// does.
+// formatFloat formats v with the given number of decimals, rounding half away from zero.
 func formatFloat(v float64, decimals int) string {
-	return trimFloat(v, decimals)
-}
-
-// trimFloat is formatFloat without a leading sign split.
-func trimFloat(v float64, decimals int) string {
 	mult := 1.0
-	for i := 0; i < decimals; i++ {
+	for range decimals {
 		mult *= 10
 	}
-	scaled := v * mult
-	var rounded float64
-	if scaled >= 0 {
-		rounded = float64(int64(scaled+0.5)) / mult
+	if v >= 0 {
+		v = float64(int64(v*mult+0.5)) / mult
 	} else {
-		rounded = float64(int64(scaled-0.5)) / mult
+		v = float64(int64(v*mult-0.5)) / mult
 	}
-	return fixedFloat(rounded, decimals)
-}
-
-// fixedFloat renders v with exactly decimals digits after the point.
-func fixedFloat(v float64, decimals int) string {
-	mult := 1.0
-	for i := 0; i < decimals; i++ {
-		mult *= 10
-	}
-	scaled := v * mult
-	var n int64
-	if scaled >= 0 {
-		n = int64(scaled + 0.5)
-	} else {
-		n = int64(scaled - 0.5)
-	}
-	if decimals == 0 {
-		return itoa64(n)
-	}
-	sign := ""
-	if n < 0 {
-		sign = "-"
-		n = -n
-	}
-	digits := itoa64(n)
-	for len(digits) <= decimals {
-		digits = "0" + digits
-	}
-	whole := digits[:len(digits)-decimals]
-	frac := digits[len(digits)-decimals:]
-	return sign + whole + "." + frac
+	return strconv.FormatFloat(v, 'f', decimals, 64)
 }
 
 // itoa64 renders n in base 10.
 func itoa64(n int64) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
+	return strconv.FormatInt(n, 10)
 }
 
 // exists reports whether path exists.

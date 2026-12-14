@@ -21,7 +21,7 @@ var versionSuffixPattern = regexp.MustCompile(`^(.+)\s+(Nightly|Beta|Alpha|Dev|C
 // treats them as sharing, so their data stays protected, until that is needed.
 func bundlesShareRemnants(selectedID, otherID, selectedPath, otherPath string) bool {
 	a, b := strings.ToLower(selectedID), strings.ToLower(otherID)
-	if a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".") {
+	if a != "" && b != "" && (a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")) {
 		return true
 	}
 	stem := func(path string) string {

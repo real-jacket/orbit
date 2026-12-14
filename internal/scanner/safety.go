@@ -11,11 +11,16 @@ import (
 
 func withinPath(path, root string) bool {
 	// Case-insensitive APFS aliases must not bypass a protection boundary.
-	path, root = strings.ToLower(path), strings.ToLower(root)
 	if root == "/" {
-		return strings.HasPrefix(path, "/")
+		return len(path) > 0 && path[0] == '/'
 	}
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	if len(path) < len(root) {
+		return false
+	}
+	if len(path) == len(root) {
+		return strings.EqualFold(path, root)
+	}
+	return path[len(root)] == filepath.Separator && strings.EqualFold(path[:len(root)], root)
 }
 
 func runtimeCleanupProtection(path string) (Protection, bool) {
@@ -37,21 +42,112 @@ func runtimeCleanupProtection(path string) (Protection, bool) {
 	return Protection{}, false
 }
 
+type builtinHomeRule struct {
+	path      string
+	lowerPath string
+	reason    string
+}
+
+var (
+	builtinSystemRoots = []string{"/System", "/usr", "/bin", "/sbin", "/etc", "/dev", "/private/var/db"}
+	builtinCoreDirs    = []string{"/", "/Library", "/Applications", "/Users", "/private", "/var", "/tmp", "/private/tmp", "/private/var", "/private/var/folders", "/opt", "/Volumes"}
+	builtinLaunchRoots = []string{"/Library/LaunchAgents", "/Library/LaunchDaemons"}
+	builtinUserDirs    = []string{"library", "documents", "desktop", "downloads", "pictures", "movies", "music", "public"}
+	builtinClaudePaths = []string{".claude/projects", ".claude/file-history", ".claude/history.jsonl"}
+	builtinMV3Segs     = []string{
+		"/local extension settings", "/sync extension settings", "/managed extension settings",
+		"/extension state", "/extension rules", "/extension scripts",
+		"/service worker/scriptcache", "/service worker/database",
+	}
+	builtinHomeRules = func() []builtinHomeRule {
+		raw := []struct{ path, reason string }{
+			{".ssh", "密钥与凭据保持原状"}, {".gnupg", "密钥与凭据保持原状"},
+			{".config", "个人配置与凭据保持原状"}, {".aws", "云服务凭据保持原状"},
+			{".prometheus/data", "Prometheus 时序数据保持原状"},
+			{".jupyter/runtime", "Jupyter 运行时会话保持原状"},
+			{".yarn/berry/cache", "Yarn Berry 离线包缓存保持原状"},
+			{"Library/Keychains", "系统钥匙串保持原状"}, {"Library/Mobile Documents", "iCloud 同步资料保持原状"},
+			{".codex", "Codex 工作成果、会话、配置与凭据只检查，不清理"},
+			{".claude", "Claude 会话、项目记录、配置与凭据保持原状"},
+			{".cursor", "Cursor 扩展、工作树和个人配置保持原状"},
+			{".copilot", "Copilot 会话、插件、配置与凭据保持原状"},
+			{".gemini", "Gemini 会话、项目资料与凭据保持原状"},
+			{".continue", "Continue 会话、索引与个人配置保持原状"},
+			{".codeium", "Windsurf 会话、工作成果与配置保持原状"},
+			{".local/share/opencode", "OpenCode 会话数据库、快照与工作成果保持原状"},
+			{".lmstudio", "LM Studio 模型与个人资料保持原状"},
+			{".cache/lm-studio/models", "本地模型与共享资源保持原状"},
+			{".cache/huggingface", "共享模型缓存只检查，请使用模型管理工具按修订处理"},
+			{".ollama", "本地模型与运行资料保持原状"},
+			{".t3", "T3 Code 任务历史与凭据保持原状"},
+			{"Library/Application Support/t3code-v2", "T3 Code 登录、站点数据与个人资料保持原状"},
+			{"Library/Application Support/T3 Code (Alpha)", "T3 Code 登录、站点数据与个人资料保持原状"},
+			{"Library/Caches/Codex", "Codex 浏览器登录与运行资料保持原状，仅清理已识别的缓存目录"},
+			{"Library/Application Support/Codex", "Codex 会话与运行资料保持原状"},
+			{"Library/Application Support/com.openai.codex", "Codex 会话与运行资料保持原状"},
+			{"Library/Caches/com.openai.codex", "Codex 运行缓存可能包含活跃状态，保持原状"},
+			{"Library/Application Support/Claude", "Claude 会话与个人资料保持原状"},
+			{"Library/Application Support/Cursor", "Cursor 项目与个人资料保持原状"},
+			{"Library/Application Support/Windsurf", "Windsurf 项目与个人资料保持原状"},
+			{"Library/Application Support/LM Studio", "LM Studio 模型与个人资料保持原状"},
+			{"Library/Application Support/Trae", "Trae 项目与个人资料保持原状"},
+			{"Library/Application Support/Kiro", "Kiro 项目与个人资料保持原状"},
+			{"Library/Application Support/CherryStudio", "Cherry Studio 对话、密钥与个人配置保持原状"},
+			{"Library/Application Support/Jan", "Jan 本地模型、对话与配置保持原状"},
+			{"jan", "Jan 本地模型与个人资料保持原状"},
+			{"Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline", "Roo Code 任务与检查点保持原状"},
+			{"Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev", "Cline 任务与检查点保持原状"},
+			{"Library/Application Support/Code/User/globalStorage/continue.continue", "Continue 会话与索引保持原状"},
+			{"Library/Application Support/Code/User/globalStorage/github.copilot-chat", "Copilot Chat 会话与索引保持原状"},
+			{"Library/Application Support/ChatGPT", "对话与个人资料保持原状"},
+			{"Library/Application Support/orbit", "本应用的恢复清单与运行状态保持原状"},
+			// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path
+			{"Library/Application Support/com.apple.wallpaper", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
+			{"Library/Application Support/com.apple.idleassetsd", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
+			{"Library/Application Support/Steam/steamapps/common", "Steam 已安装游戏目录保持原状，避免误删游戏文件"},
+			{"Library/Application Support/Steam/steamapps/workshop", "Steam 创意工坊内容保持原状"},
+			{"Library/Accounts", "系统账户资料保持原状"}, {"Library/Mail", "邮件资料保持原状"},
+			{"Library/Calendars", "日历资料保持原状"}, {"Library/Contacts", "通讯录资料保持原状"},
+			{"Library/Caches/ms-playwright", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+			{"Library/Caches/ms-playwright-mcp", "Playwright MCP 浏览器会话与缓存保持原状"},
+			{"Library/Caches/camoufox", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+			{"Library/Caches/Cypress", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+			{".cache/puppeteer", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+			{"Library/Caches/GIPPseudonymousID", "Google 服务的标识与上报队列，清理后可能引发持续写入，保持原状"},
+			{"Library/Caches/CCTClearcutLogger", "Google 服务的标识与上报队列，清理后可能引发持续写入，保持原状"},
+			{"Library/Caches/com.apple.ap.adprivacyd", "系统服务状态，不属于普通缓存，保持原状"},
+			{"Library/Caches/com.apple.WorkflowKit.BackgroundShortcutRunner.ShortcutsSandboxCache", "系统服务状态，不属于普通缓存，保持原状"},
+			{"Library/Caches/com.apple.siriactionsd.ShortcutsSandboxCache", "系统服务状态，不属于普通缓存，保持原状"},
+			// Not a Mole rule: Spotlight rebuilds the index at once, so removing it frees nothing.
+			{"Library/Metadata/CoreSpotlight", "Spotlight 索引，清理后系统会立即重建，无法腾出空间，保持原状"},
+		}
+		out := make([]builtinHomeRule, len(raw))
+		for i, r := range raw {
+			out[i] = builtinHomeRule{path: r.path, lowerPath: strings.ToLower(r.path), reason: r.reason}
+		}
+		return out
+	}()
+)
+
 // builtinCleanupProtection is the fixed protection list. relax, when set, is asked
 // about an owner-aware personal-data rule (see personalOwners) that matches path
 // and returns true when that rule should not protect it.
 func builtinCleanupProtection(path, home string, relax func(rule string) bool) (Protection, bool) {
-	for _, root := range []string{"/System", "/usr", "/bin", "/sbin", "/etc", "/dev", "/private/var/db"} {
+	path = filepath.Clean(path)
+	for _, root := range builtinSystemRoots {
 		if withinPath(path, root) {
 			return Protection{Pattern: root, Reason: "系统文件不能清理"}, true
 		}
 	}
-	for _, root := range []string{"/", "/Library", "/Applications", "/Users", "/private", "/var", "/tmp", "/private/tmp", "/private/var", "/private/var/folders", "/opt", "/Volumes", home} {
+	for _, root := range builtinCoreDirs {
 		if strings.EqualFold(path, root) {
 			return Protection{Pattern: root, Reason: "核心目录不能整体移除，请进入后检查子项"}, true
 		}
 	}
-	for _, root := range []string{"/Library/LaunchAgents", "/Library/LaunchDaemons"} {
+	if home != "" && strings.EqualFold(path, home) {
+		return Protection{Pattern: home, Reason: "核心目录不能整体移除，请进入后检查子项"}, true
+	}
+	for _, root := range builtinLaunchRoots {
 		if withinPath(path, root) {
 			return Protection{Pattern: root, Reason: "需要管理员权限，仅列出"}, true
 		}
@@ -59,9 +155,14 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 	if strings.EqualFold(filepath.Dir(path), "/Volumes") {
 		return Protection{Pattern: path, Reason: "卷根目录不能整体移除，请进入后检查子项"}, true
 	}
-	for _, name := range []string{"Library", "Documents", "Desktop", "Downloads", "Pictures", "Movies", "Music", "Public"} {
-		if strings.EqualFold(path, filepath.Join(home, name)) {
-			return Protection{Pattern: path, Reason: "用户核心目录不能整体移除"}, true
+	inHome := home != "" && withinPath(path, home) && len(path) > len(home)+1
+	var relLower string
+	if inHome {
+		relLower = strings.ToLower(path[len(home)+1:])
+		for _, name := range builtinUserDirs {
+			if relLower == name {
+				return Protection{Pattern: path, Reason: "用户核心目录不能整体移除"}, true
+			}
 		}
 	}
 	// Version entries under an AI tool's version root are individually
@@ -74,10 +175,15 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 		return Protection{}, false
 	}
 	// Ported from tw93/Mole V1.72.0 lib/core/app_protection.sh should_protect_path
-	for _, name := range []string{".claude/projects", ".claude/file-history", ".claude/history.jsonl"} {
-		root := filepath.Join(home, name)
-		if withinPath(path, root) || withinPath(root, path) {
-			return Protection{Pattern: root, Descendant: path != root && withinPath(root, path), Reason: "Claude 会话、文件历史与提示词历史保持原状，仅核验后的过期单元可单独处理"}, true
+	for _, name := range builtinClaudePaths {
+		if inHome {
+			if relWithin(relLower, name) || relWithin(name, relLower) {
+				root := filepath.Join(home, name)
+				return Protection{Pattern: root, Descendant: relLower != name && relWithin(name, relLower), Reason: "Claude 会话、文件历史与提示词历史保持原状，仅核验后的过期单元可单独处理"}, true
+			}
+		} else if home != "" && withinPath(home, path) {
+			root := filepath.Join(home, name)
+			return Protection{Pattern: root, Descendant: true, Reason: "Claude 会话、文件历史与提示词历史保持原状，仅核验后的过期单元可单独处理"}, true
 		}
 	}
 	// Build artifacts inside an agent worktree are regenerable; CleanupReason
@@ -90,118 +196,74 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 	if isClaudeVMBundle(path, home) {
 		return Protection{}, false
 	}
-	for _, entry := range aiCacheSpecs() {
-		if !entry.logFiles {
-			continue
-		}
-		for _, raw := range entry.spec.Roots {
-			root := filepath.Join(home, strings.TrimPrefix(raw, "~/"))
-			if withinPath(path, root) {
-				return Protection{Pattern: root, Reason: "日志目录与未识别文件保持原状，只能选择核验后的旧诊断文件"}, true
+	if inHome {
+		for _, logRoot := range staticAILogRoots {
+			if relWithin(relLower, logRoot.relLower) {
+				return Protection{Pattern: filepath.Join(home, logRoot.rel), Reason: "日志目录与未识别文件保持原状，只能选择核验后的旧诊断文件"}, true
 			}
 		}
 	}
 	// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path:
 	// Protect Chromium MV3 extension storage and service worker script caches under ~/Library.
-	path = filepath.Clean(path)
-	if withinPath(path, filepath.Join(home, "Library")) && (relax == nil || !relax("mv3_extension_storage")) {
+	if inHome && relWithin(relLower, "library") && (relax == nil || !relax("mv3_extension_storage")) {
 		lowerPath := strings.ToLower(filepath.ToSlash(path))
 		if strings.HasSuffix(lowerPath, "/service worker") {
 			return Protection{Pattern: filepath.Join(path, "ScriptCache"), Descendant: true, Reason: "浏览器扩展配置与脚本缓存保持原状，避免破坏已安装扩展"}, true
 		}
-		for _, seg := range []string{
-			"/local extension settings", "/sync extension settings", "/managed extension settings",
-			"/extension state", "/extension rules", "/extension scripts",
-			"/service worker/scriptcache", "/service worker/database",
-		} {
+		for _, seg := range builtinMV3Segs {
 			if strings.HasSuffix(lowerPath, seg) || strings.Contains(lowerPath, seg+"/") {
 				return Protection{Pattern: path, Reason: "浏览器扩展配置与脚本缓存保持原状，避免破坏已安装扩展"}, true
 			}
 		}
 	}
-	for _, rule := range []struct{ path, reason string }{
-		{".ssh", "密钥与凭据保持原状"}, {".gnupg", "密钥与凭据保持原状"},
-		{".config", "个人配置与凭据保持原状"}, {".aws", "云服务凭据保持原状"},
-		{".prometheus/data", "Prometheus 时序数据保持原状"},
-		{".jupyter/runtime", "Jupyter 运行时会话保持原状"},
-		{".yarn/berry/cache", "Yarn Berry 离线包缓存保持原状"},
-		{"Library/Keychains", "系统钥匙串保持原状"}, {"Library/Mobile Documents", "iCloud 同步资料保持原状"},
-		{".codex", "Codex 工作成果、会话、配置与凭据只检查，不清理"},
-		{".claude", "Claude 会话、项目记录、配置与凭据保持原状"},
-		{".cursor", "Cursor 扩展、工作树和个人配置保持原状"},
-		{".copilot", "Copilot 会话、插件、配置与凭据保持原状"},
-		{".gemini", "Gemini 会话、项目资料与凭据保持原状"},
-		{".continue", "Continue 会话、索引与个人配置保持原状"},
-		{".codeium", "Windsurf 会话、工作成果与配置保持原状"},
-		{".local/share/opencode", "OpenCode 会话数据库、快照与工作成果保持原状"},
-		{".lmstudio", "LM Studio 模型与个人资料保持原状"},
-		{".cache/lm-studio/models", "本地模型与共享资源保持原状"},
-		{".cache/huggingface", "共享模型缓存只检查，请使用模型管理工具按修订处理"},
-		{".ollama", "本地模型与运行资料保持原状"},
-		{".t3", "T3 Code 任务历史与凭据保持原状"},
-		{"Library/Application Support/t3code-v2", "T3 Code 登录、站点数据与个人资料保持原状"},
-		{"Library/Application Support/T3 Code (Alpha)", "T3 Code 登录、站点数据与个人资料保持原状"},
-		{"Library/Caches/Codex", "Codex 浏览器登录与运行资料保持原状，仅清理已识别的缓存目录"},
-		{"Library/Application Support/Codex", "Codex 会话与运行资料保持原状"},
-		{"Library/Application Support/com.openai.codex", "Codex 会话与运行资料保持原状"},
-		{"Library/Caches/com.openai.codex", "Codex 运行缓存可能包含活跃状态，保持原状"},
-		{"Library/Application Support/Claude", "Claude 会话与个人资料保持原状"},
-		{"Library/Application Support/Cursor", "Cursor 项目与个人资料保持原状"},
-		{"Library/Application Support/Windsurf", "Windsurf 项目与个人资料保持原状"},
-		{"Library/Application Support/LM Studio", "LM Studio 模型与个人资料保持原状"},
-		{"Library/Application Support/Trae", "Trae 项目与个人资料保持原状"},
-		{"Library/Application Support/Kiro", "Kiro 项目与个人资料保持原状"},
-		{"Library/Application Support/CherryStudio", "Cherry Studio 对话、密钥与个人配置保持原状"},
-		{"Library/Application Support/Jan", "Jan 本地模型、对话与配置保持原状"},
-		{"jan", "Jan 本地模型与个人资料保持原状"},
-		{"Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline", "Roo Code 任务与检查点保持原状"},
-		{"Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev", "Cline 任务与检查点保持原状"},
-		{"Library/Application Support/Code/User/globalStorage/continue.continue", "Continue 会话与索引保持原状"},
-		{"Library/Application Support/Code/User/globalStorage/github.copilot-chat", "Copilot Chat 会话与索引保持原状"},
-		{"Library/Application Support/ChatGPT", "对话与个人资料保持原状"},
-		{"Library/Application Support/orbit", "本应用的恢复清单与运行状态保持原状"},
-		// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path
-		{"Library/Application Support/com.apple.wallpaper", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
-		{"Library/Application Support/com.apple.idleassetsd", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
-		{"Library/Application Support/Steam/steamapps/common", "Steam 已安装游戏目录保持原状，避免误删游戏文件"},
-		{"Library/Application Support/Steam/steamapps/workshop", "Steam 创意工坊内容保持原状"},
-		{"Library/Accounts", "系统账户资料保持原状"}, {"Library/Mail", "邮件资料保持原状"},
-		{"Library/Calendars", "日历资料保持原状"}, {"Library/Contacts", "通讯录资料保持原状"},
-		{"Library/Caches/ms-playwright", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
-		{"Library/Caches/ms-playwright-mcp", "Playwright MCP 浏览器会话与缓存保持原状"},
-		{"Library/Caches/camoufox", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
-		{"Library/Caches/Cypress", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
-		{".cache/puppeteer", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
-		{"Library/Caches/GIPPseudonymousID", "Google 服务的标识与上报队列，清理后可能引发持续写入，保持原状"},
-		{"Library/Caches/CCTClearcutLogger", "Google 服务的标识与上报队列，清理后可能引发持续写入，保持原状"},
-		{"Library/Caches/com.apple.ap.adprivacyd", "系统服务状态，不属于普通缓存，保持原状"},
-		{"Library/Caches/com.apple.WorkflowKit.BackgroundShortcutRunner.ShortcutsSandboxCache", "系统服务状态，不属于普通缓存，保持原状"},
-		{"Library/Caches/com.apple.siriactionsd.ShortcutsSandboxCache", "系统服务状态，不属于普通缓存，保持原状"},
-		// Not a Mole rule: Spotlight rebuilds the index at once, so removing it frees nothing.
-		{"Library/Metadata/CoreSpotlight", "Spotlight 索引，清理后系统会立即重建，无法腾出空间，保持原状"},
-	} {
-		root := filepath.Join(home, rule.path)
-		if withinPath(path, root) || withinPath(root, path) {
-			if relax != nil && relax(rule.path) {
-				continue
+	homeUnderPath := !inHome && home != "" && withinPath(home, path)
+	if inHome || homeUnderPath {
+		for _, rule := range builtinHomeRules {
+			if inHome {
+				if relWithin(relLower, rule.lowerPath) || relWithin(rule.lowerPath, relLower) {
+					if relax != nil && relax(rule.path) {
+						continue
+					}
+					root := filepath.Join(home, rule.path)
+					return Protection{Pattern: root, Descendant: relLower != rule.lowerPath && relWithin(rule.lowerPath, relLower), Reason: rule.reason}, true
+				}
+			} else {
+				if relax != nil && relax(rule.path) {
+					continue
+				}
+				root := filepath.Join(home, rule.path)
+				return Protection{Pattern: root, Descendant: true, Reason: rule.reason}, true
 			}
-			return Protection{Pattern: root, Descendant: path != root && withinPath(root, path), Reason: rule.reason}, true
 		}
 	}
-	for _, spec := range aiVersionSpecs {
-		root := filepath.Join(home, spec.root)
-		if strings.EqualFold(path, root) || withinPath(root, path) {
-			return Protection{Pattern: root, Descendant: path != root, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
+	if inHome || homeUnderPath {
+		for _, spec := range aiVersionSpecs {
+			specLower := fastLowerASCII(spec.root)
+			if inHome {
+				if relLower == specLower || relWithin(specLower, relLower) {
+					root := filepath.Join(home, spec.root)
+					return Protection{Pattern: root, Descendant: relLower != specLower, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
+				}
+			} else {
+				root := filepath.Join(home, spec.root)
+				return Protection{Pattern: root, Descendant: true, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
+			}
 		}
 	}
 	return Protection{}, false
 }
 
 func isAIVersionEntry(path, home string) bool {
+	if home == "" || !withinPath(path, home) || len(path) <= len(home)+1 {
+		return false
+	}
+	rel := path[len(home)+1:]
 	for _, spec := range aiVersionSpecs {
-		root := filepath.Join(home, spec.root)
-		if strings.EqualFold(filepath.Dir(path), root) && validAIVersionName(filepath.Base(path)) {
-			return true
+		if len(rel) > len(spec.root)+1 && rel[len(spec.root)] == filepath.Separator && strings.EqualFold(rel[:len(spec.root)], spec.root) {
+			name := rel[len(spec.root)+1:]
+			if !strings.ContainsRune(name, filepath.Separator) && validAIVersionName(name) {
+				return true
+			}
 		}
 	}
 	return false
@@ -289,7 +351,10 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 		return "路径状态无法核验，保持原状：" + err.Error()
 	}
 	if err == nil && resolved != path {
-		home, _ := filepath.EvalSymlinks(s.home)
+		home, homeErr := filepath.EvalSymlinks(s.home)
+		if homeErr != nil || home == "" {
+			home = s.home
+		}
 		if protection, protected := builtinCleanupProtection(resolved, home, relax); protected {
 			return protection.Reason
 		}
