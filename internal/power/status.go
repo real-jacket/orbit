@@ -255,7 +255,7 @@ func flag(props map[string]string, key string) bool {
 func chargePercent(props map[string]string) *int {
 	current := number(props, "CurrentCapacity")
 	maximum := number(props, "MaxCapacity")
-	if current == nil || maximum == nil || *maximum <= 0 {
+	if current == nil || maximum == nil || *maximum <= 0 || *current < 0 {
 		return nil
 	}
 	v := *current * 100 / *maximum
@@ -276,7 +276,7 @@ func healthPercent(props map[string]string) *int {
 	if full == nil {
 		full = batteryNumber(props, "AppleRawMaxCapacity")
 	}
-	if full == nil {
+	if full == nil || *full < 0 {
 		return nil
 	}
 	v := *full * 100 / *design
@@ -310,27 +310,29 @@ func adapterWatts(props map[string]string) *int {
 
 // nestedNumber pulls an integer out of an ioreg dictionary printed in line.
 func nestedNumber(dict, key string) *int {
-	if dict == "" {
+	if dict == "" || key == "" {
 		return nil
 	}
 	needle := `"` + key + `"`
-	at := strings.Index(dict, needle)
-	if at < 0 {
-		return nil
+	for search := dict; ; {
+		at := strings.Index(search, needle)
+		if at < 0 {
+			return nil
+		}
+		rest := strings.TrimSpace(search[at+len(needle):])
+		if !strings.HasPrefix(rest, "=") {
+			search = search[at+len(needle):]
+			continue
+		}
+		rest = strings.TrimSpace(rest[1:])
+		end := 0
+		for end < len(rest) && (rest[end] == '-' || rest[end] >= '0' && rest[end] <= '9') {
+			end++
+		}
+		n, err := strconv.Atoi(rest[:end])
+		if err != nil {
+			return nil
+		}
+		return &n
 	}
-	rest := dict[at+len(needle):]
-	eq := strings.Index(rest, "=")
-	if eq < 0 {
-		return nil
-	}
-	rest = strings.TrimSpace(rest[eq+1:])
-	end := 0
-	for end < len(rest) && (rest[end] == '-' || rest[end] >= '0' && rest[end] <= '9') {
-		end++
-	}
-	n, err := strconv.Atoi(rest[:end])
-	if err != nil {
-		return nil
-	}
-	return &n
 }

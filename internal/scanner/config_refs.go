@@ -105,6 +105,9 @@ func readConfigFile(path, physicalHome string) (string, bool) {
 // path or word on its left, and ends at the end of the line or a delimiter.
 // Go has no lookbehind, so both sides are checked by hand.
 func lineNamesPath(line, needle string) bool {
+	if needle == "" {
+		return false
+	}
 	for from := 0; from <= len(line)-len(needle); {
 		i := strings.Index(line[from:], needle)
 		if i < 0 {

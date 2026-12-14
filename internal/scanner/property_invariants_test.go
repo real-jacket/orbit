@@ -474,3 +474,16 @@ func TestPropertyParsePlistEntitiesAndNestedDicts(t *testing.T) {
 		t.Fatalf("expected ProgramArguments first array string preserved, got %q", props["ProgramArguments"])
 	}
 }
+
+func TestPropertyLineNamesPathEmptyNeedleAndBoundaries(t *testing.T) {
+	// INV-16: empty needle must never match; boundary delimiters must isolate path tokens.
+	if lineNamesPath("export PATH=/usr/local/bin", "") {
+		t.Fatalf("INV-16 counterexample: lineNamesPath matched empty needle")
+	}
+	if lineNamesPath("export FOO=/Users/a/app2/bin", "/Users/a/app") {
+		t.Fatalf("lineNamesPath matched prefix of longer path segment")
+	}
+	if !lineNamesPath(`"cmd": "/Users/a/app/bin"`, "/Users/a/app") {
+		t.Fatalf("lineNamesPath failed to match valid path with / boundary")
+	}
+}
