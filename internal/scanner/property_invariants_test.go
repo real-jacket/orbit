@@ -335,3 +335,72 @@ func TestPropertyTrashNeverMovesProtectedOrRelativePaths(t *testing.T) {
 		t.Fatalf("protected file disappeared: %v", err)
 	}
 }
+
+func TestPropertyFormatBytesPositiveNeverShowsZeroOrZeroGB(t *testing.T) {
+	// Fix e800f34: any positive byte count must never format as "0 B" or "0.00 GB",
+	// and non-positive counts always format as "0 B".
+	for _, neg := range []int64{-1000, -1, 0} {
+		if got := formatBytes(neg); got != "0 B" {
+			t.Fatalf("formatBytes(%d) = %q, want \"0 B\"", neg, got)
+		}
+	}
+	rng := rand.New(rand.NewPCG(9001, 42))
+	samples := []int64{1, 512, 999, 1000, 1024, 50_000, 999_999, 1_000_000, 99_999_999, 100_000_000, 1_000_000_000}
+	for range 300 {
+		samples = append(samples, 1+rng.Int64N(10_000_000_000))
+	}
+	for _, b := range samples {
+		got := formatBytes(b)
+		if got == "0 B" || got == "0.00 GB" || got == "0 MB" || got == "0.0 KB" {
+			t.Fatalf("positive bytes %d formatted as zero: %q", b, got)
+		}
+	}
+}
+
+func TestPropertyTrashFailureDoesNotSuggestFDAWhenAlreadyGranted(t *testing.T) {
+	// Fix aa138cb: when Full Disk Access is already granted (readable TCC.db),
+	// a permission error during Trash move must not prompt to enable FDA.
+	home := t.TempDir()
+	tcc := filepath.Join(home, "Library", "Application Support", "com.apple.TCC", "TCC.db")
+	if err := os.MkdirAll(filepath.Dir(tcc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tcc, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Scanner{home: home, systemTCCPath: filepath.Join(home, "missing-sys-tcc")}
+	if state := s.probeFullDisk(); state != "granted" {
+		t.Fatalf("expected FDA granted with readable TCC.db, got %q", state)
+	}
+	failure := s.trashFailure(filepath.Join(home, "Library", "Caches", "demo"), syscall.EPERM)
+	if strings.Contains(failure.Pane, "Privacy_AllFiles") {
+		t.Fatalf("fix aa138cb violated: FDA already granted but trashFailure still suggested FDA pane %q", failure.Pane)
+	}
+}
+
+func TestPropertyWallpaperSpotlightAndRunningSimulatorProtected(t *testing.T) {
+	// Fix faff9e2: dynamic wallpaper assets, Spotlight index, and booted iOS Simulator
+	// (launchd_sim) must always be protected.
+	home := t.TempDir()
+	s := &Scanner{
+		home:          home,
+		processProbe:  func() (string, error) { return "/Library/Developer/CoreSimulator/Volumes/iOS/launchd_sim\n", nil },
+		builderProbe:  func() ([]builderProc, error) { return nil, nil },
+		handleProbe:   func(string) (bool, error) { return false, nil },
+		systemTCCPath: filepath.Join(home, "no-tcc"),
+	}
+	for _, rel := range []string{
+		"Library/Application Support/com.apple.wallpaper",
+		"Library/Application Support/com.apple.idleassetsd",
+		"Library/Metadata/CoreSpotlight",
+	} {
+		p := filepath.Join(home, rel)
+		if reason := s.CleanupReason(p); reason == "" {
+			t.Fatalf("fix faff9e2 violated: %q was not protected", p)
+		}
+	}
+	simPath := filepath.Join(home, simulatorDevices, "DEVICE-UUID")
+	if reason := s.CleanupReason(simPath); !strings.Contains(reason, "iOS 模拟器") {
+		t.Fatalf("fix faff9e2 violated: running launchd_sim should block simulator cleanup, got reason=%q", reason)
+	}
+}

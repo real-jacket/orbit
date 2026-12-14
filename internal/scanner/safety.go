@@ -327,7 +327,9 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 	if !filepath.IsAbs(path) {
 		return "不是绝对路径"
 	}
-	s.refreshWhitelist()
+	if live || !s.whitelistFrozen {
+		s.refreshWhitelist()
+	}
 	if relax == nil {
 		relax = s.ownerGoneRule
 	}

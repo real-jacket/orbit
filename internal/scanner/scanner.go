@@ -49,6 +49,9 @@ type Scanner struct {
 	runningAppSnapshot func() ([]appOwner, error)
 	// Per-scan resolved AI data specs (model dirs and preview partitions).
 	aiDataSpecsOnce func() []aiDataSpec
+	// whitelistFrozen is set on scan-scoped views after BuildFullScanPayload refreshes
+	// the whitelist once, avoiding repeated disk reads across hundreds of display checks.
+	whitelistFrozen bool
 
 	unitMu    sync.Mutex // guards the short-lived session enumeration cache
 	unitCache []aiSessionUnit
