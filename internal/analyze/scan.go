@@ -225,7 +225,7 @@ func ScanTree(ctx context.Context, opts ScanOptions) (*Node, *ScanStats, error) 
 	scanner := &treeScanner{
 		ctx:          ctx,
 		opts:         opts,
-		rootDev:      uint64(stat.Dev),
+		rootDev:      uint64(uint32(stat.Dev)),
 		restricted:   make(map[string]string),
 		excluded:     make(map[string]string),
 		lastReportAt: start,
@@ -475,6 +475,26 @@ func (s *treeScanner) scanDir(job dirJob, queue *dirQueue) {
 	s.dirs.Add(1) // 含根目录；ReadDir 失败也计入，因为它确实被访问过
 	record := job.record
 	record.scanned = true
+	if s.ctx.Err() != nil {
+		s.markCanceled()
+		record.partial = true
+		queue.shutdown()
+		return
+	}
+	if bulk, err := fsread.ReadDirBulk(job.path); err == nil {
+		s.scanDirBulk(job, queue, bulk)
+		return
+	} else if !errors.Is(err, syscall.ENOTSUP) && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOSYS) {
+		if s.ctx.Err() != nil {
+			s.markCanceled()
+			record.partial = true
+			queue.shutdown()
+		} else {
+			s.restrict(job.path, err)
+			record.partial = true
+		}
+		return
+	}
 	entries, err := fsread.ReadDir(s.ctx, job.path)
 	if err != nil {
 		if s.ctx.Err() != nil {
@@ -565,7 +585,6 @@ func (s *treeScanner) scanDir(job dirJob, queue *dirQueue) {
 				s.reportProgress(childPath)
 				continue
 			}
-			s.files.Add(1)
 			disk += diskBytes
 			log += logBytes
 			files++
@@ -599,6 +618,122 @@ func (s *treeScanner) scanDir(job dirJob, queue *dirQueue) {
 		}
 	}
 
+	if files > 0 {
+		s.files.Add(files)
+	}
+	record.disk = disk
+	record.log = log
+	record.files = files
+	record.smallDisk = smallDisk
+	record.smallLog = smallLog
+	record.smallCount = smallCount
+}
+
+// scanDirBulk processes entries returned by macOS getattrlistbulk(2) with zero
+// per-file lstat syscalls and deferred childPath allocation.
+func (s *treeScanner) scanDirBulk(job dirJob, queue *dirQueue, entries []fsread.BulkEntry) {
+	record := job.record
+	prefix := job.path + "/"
+	if job.path == "/" {
+		prefix = "/"
+	}
+	hasProgress := s.opts.Progress != nil
+	var disk, log, files, flushedFiles int64
+	var smallDisk, smallLog, smallCount int64
+	for index, entry := range entries {
+		if index%cancelCheckEvery == 0 && s.ctx.Err() != nil {
+			s.markCanceled()
+			record.partial = true
+			queue.shutdown()
+			break
+		}
+		childName := entry.Name
+		if reason, skip := systemExcludedDirs[childName]; skip {
+			s.exclude(prefix+childName, reason)
+			continue
+		}
+		if job.path == "/System" && childName == "Volumes" {
+			s.exclude(systemVolumesPath, "APFS 系统卷组（避免与 Data 卷重复计数）")
+			continue
+		}
+		if entry.Kind == fsread.KindSymlink || entry.Kind == fsread.KindOther {
+			continue
+		}
+		if !s.opts.CrossDevice && entry.Dev != s.rootDev {
+			if entry.Kind == fsread.KindDir {
+				s.exclude(prefix+childName, "跨卷（st_dev 与扫描根不同）")
+			}
+			continue
+		}
+
+		switch entry.Kind {
+		case fsread.KindDir:
+			childPath := prefix + childName
+			child := &dirRecord{
+				node:   &Node{Name: childName, Path: childPath, Dir: true, Modified: entry.Mtime},
+				parent: record,
+			}
+			record.childRecords = append(record.childRecords, child)
+			queue.push(dirJob{path: childPath, record: child})
+			if hasProgress {
+				s.reportProgress(childPath)
+			}
+
+		case fsread.KindFile:
+			diskBytes := entry.DiskBytes
+			logBytes := entry.LogBytes
+			record.modified = max(record.modified, entry.Mtime)
+			if entry.Nlink > 1 {
+				childPath := prefix + childName
+				s.addHardLink(hardOccurrence{
+					key:      fileKey{dev: entry.Dev, ino: entry.Ino},
+					path:     childPath,
+					parent:   record,
+					disk:     diskBytes,
+					log:      logBytes,
+					modified: entry.Mtime,
+				})
+				if hasProgress {
+					s.reportProgress(childPath)
+				}
+				continue
+			}
+			disk += diskBytes
+			log += logBytes
+			files++
+			if diskBytes > largeFileThreshold {
+				s.considerLarge(childName, prefix+childName, diskBytes)
+			}
+			if diskBytes >= s.opts.MinKeepBytes {
+				record.childNodes = append(record.childNodes, &Node{
+					Name:      childName,
+					Path:      prefix + childName,
+					DiskBytes: diskBytes,
+					LogBytes:  logBytes,
+					FileCount: 1,
+					Modified:  entry.Mtime,
+				})
+			} else {
+				smallDisk += diskBytes
+				smallLog += logBytes
+				smallCount++
+				record.smallNodes = retainOtherChild(record.smallNodes, OtherChild{
+					Name: childName, DiskBytes: diskBytes, LogBytes: logBytes, FileCount: 1, Modified: entry.Mtime,
+				}, maxOtherItems)
+			}
+			if hasProgress && s.progressTicks.Add(1)&255 == 0 {
+				if delta := files - flushedFiles; delta > 0 {
+					s.files.Add(delta)
+					flushedFiles = files
+				}
+				s.reportProgressForced(prefix + childName)
+			}
+		}
+	}
+
+	if delta := files - flushedFiles; delta > 0 {
+		s.files.Add(delta)
+	}
 	record.disk = disk
 	record.log = log
 	record.files = files
@@ -820,6 +955,10 @@ func (s *treeScanner) reportProgress(path string) {
 	if s.progressTicks.Add(1)&255 != 0 {
 		return
 	}
+	s.reportProgressForced(path)
+}
+
+func (s *treeScanner) reportProgressForced(path string) {
 	files := s.files.Load()
 	now := time.Now()
 	s.progressMu.Lock()
