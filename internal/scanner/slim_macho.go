@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,9 @@ type fatSlice struct {
 // Fat headers are parsed here, so slimming needs no developer tools (lipo).
 // A file that is not a plausible fat file reports ok=false.
 func readFatSlices(f io.ReaderAt, fileSize int64) ([]fatSlice, bool) {
+	if fileSize <= 8 {
+		return nil, false
+	}
 	var head [8]byte
 	if _, err := f.ReadAt(head[:], 0); err != nil {
 		return nil, false
@@ -38,6 +42,10 @@ func readFatSlices(f io.ReaderAt, fileSize int64) ([]fatSlice, bool) {
 	if count < 1 || count > 16 {
 		return nil, false
 	}
+	headerEnd := uint64(8 + count*entrySize)
+	if headerEnd > uint64(fileSize) {
+		return nil, false
+	}
 	table := make([]byte, count*entrySize)
 	if _, err := f.ReadAt(table, 8); err != nil {
 		return nil, false
@@ -53,7 +61,7 @@ func readFatSlices(f io.ReaderAt, fileSize int64) ([]fatSlice, bool) {
 		} else {
 			off, size = binary.BigEndian.Uint64(entry[8:16]), binary.BigEndian.Uint64(entry[16:24])
 		}
-		if off == 0 || size == 0 || off+size < off || off+size > uint64(fileSize) {
+		if off < headerEnd || size == 0 || off+size < off || off+size > uint64(fileSize) {
 			return nil, false
 		}
 		arch := "other"
@@ -87,6 +95,9 @@ func armSlice(slices []fatSlice) (arm fatSlice, intel int64, ok bool) {
 			arm = slice
 			arms++
 		case "x86_64", "x86_64h", "i386":
+			if slice.size > math.MaxInt64 || intel > math.MaxInt64-int64(slice.size) {
+				return fatSlice{}, 0, false
+			}
 			intel += int64(slice.size)
 		default:
 			return fatSlice{}, 0, false

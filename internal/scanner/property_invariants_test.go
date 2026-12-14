@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"math"
 	"math/rand/v2"
@@ -402,5 +404,73 @@ func TestPropertyWallpaperSpotlightAndRunningSimulatorProtected(t *testing.T) {
 	simPath := filepath.Join(home, simulatorDevices, "DEVICE-UUID")
 	if reason := s.CleanupReason(simPath); !strings.Contains(reason, "iOS 模拟器") {
 		t.Fatalf("fix faff9e2 violated: running launchd_sim should block simulator cleanup, got reason=%q", reason)
+	}
+}
+
+func TestPropertyReadFatSlicesAndArmSliceBounds(t *testing.T) {
+	// INV-13: negative/tiny fileSize, header-overlapping offsets, and uint64->int64
+	// overflow in armSlice must always be rejected without panicking.
+	buf := make([]byte, 64)
+	binary.BigEndian.PutUint32(buf[0:4], 0xCAFEBABE)
+	binary.BigEndian.PutUint32(buf[4:8], 1)
+	binary.BigEndian.PutUint32(buf[8:12], 16777228) // arm64
+	binary.BigEndian.PutUint32(buf[16:20], 4)       // offset=4 overlaps fat header (headerEnd=28)!
+	binary.BigEndian.PutUint32(buf[20:24], 16)
+	if _, ok := readFatSlices(bytes.NewReader(buf), -1); ok {
+		t.Fatalf("INV-13 counterexample: readFatSlices accepted negative fileSize")
+	}
+	if _, ok := readFatSlices(bytes.NewReader(buf), int64(len(buf))); ok {
+		t.Fatalf("INV-13 counterexample: readFatSlices accepted slice overlapping fat header")
+	}
+	if _, _, ok := armSlice([]fatSlice{
+		{arch: "arm64", offset: 4096, size: 1024},
+		{arch: "x86_64", offset: 8192, size: math.MaxUint64},
+	}); ok {
+		t.Fatalf("INV-13 counterexample: armSlice accepted int64-overflowing intel slice size")
+	}
+	// Fuzz random headers: must never panic
+	rng := rand.New(rand.NewPCG(55, 66))
+	for range 200 {
+		raw := make([]byte, rng.IntN(128))
+		for i := range raw {
+			raw[i] = byte(rng.Uint32())
+		}
+		_, _ = readFatSlices(bytes.NewReader(raw), int64(len(raw)))
+	}
+}
+
+func TestPropertyParsePlistEntitiesAndNestedDicts(t *testing.T) {
+	// INV-14: XML entities in <key> must not truncate, and nested <dict> keys
+	// must not overwrite top-level keys while top-level <array> first string still works.
+	xmlData := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.example.TopLevel</string>
+	<key>A&amp;B</key>
+	<string>AmpersandVal</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/demo</string>
+		<string>--flag</string>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.example.NestedShouldNotOverwrite</string>
+		</dict>
+	</array>
+</dict>
+</plist>`)
+	props := parsePlist(xmlData)
+	if props["CFBundleIdentifier"] != "com.example.TopLevel" {
+		t.Fatalf("INV-14 counterexample: nested dict overwrote top-level key: got %q", props["CFBundleIdentifier"])
+	}
+	if props["A&B"] != "AmpersandVal" {
+		t.Fatalf("INV-14 counterexample: XML entity in key truncated: props=%v", props)
+	}
+	if props["ProgramArguments"] != "/usr/local/bin/demo" {
+		t.Fatalf("expected ProgramArguments first array string preserved, got %q", props["ProgramArguments"])
 	}
 }

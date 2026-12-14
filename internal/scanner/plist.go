@@ -64,8 +64,9 @@ func parsePlist(data []byte) map[string]string {
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var key string
-	var inString bool
-	var text strings.Builder
+	var inKey, inString bool
+	var dictDepth int
+	var keyBuf, text strings.Builder
 	for {
 		token, err := decoder.Token()
 		if err != nil {
@@ -74,30 +75,52 @@ func parsePlist(data []byte) map[string]string {
 		switch element := token.(type) {
 		case xml.StartElement:
 			switch element.Name.Local {
+			case "dict":
+				dictDepth++
 			case "key":
-				key = ""
+				if dictDepth == 1 {
+					inKey = true
+					key = ""
+					keyBuf.Reset()
+				}
 			case "string":
-				inString = true
-				text.Reset()
+				if dictDepth == 1 && key != "" {
+					inString = true
+					text.Reset()
+				}
 			}
 		case xml.CharData:
-			if key == "" {
-				key = string(element)
+			if inKey {
+				keyBuf.Write(element)
 			} else if inString {
 				text.Write(element)
 			}
 		case xml.EndElement:
 			switch element.Name.Local {
+			case "dict":
+				if dictDepth > 0 {
+					dictDepth--
+				}
+				if dictDepth == 1 {
+					key = ""
+				}
 			case "key":
-				key = strings.TrimSpace(key)
+				if inKey {
+					key = strings.TrimSpace(keyBuf.String())
+					inKey = false
+				}
 			case "string":
 				if inString && key != "" {
 					props[key] = text.String()
 				}
 				inString = false
-				key = ""
+				if dictDepth == 1 {
+					key = ""
+				}
 			default:
-				key = ""
+				if dictDepth == 1 {
+					key = ""
+				}
 			}
 		}
 	}

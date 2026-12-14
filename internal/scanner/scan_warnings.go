@@ -7,14 +7,27 @@ type scanWarningScope struct {
 	roots []string
 }
 
-func (s *Scanner) scanWarningScopes(config PurgeRoots) []scanWarningScope {
-	cleanRoots := s.specRoots(cleanGroupSpecs(), "")
-	for _, group := range moleGroups {
-		for _, rule := range group.rules {
-			for _, root := range moleLeadingRoots(rule.paths) {
-				cleanRoots = append(cleanRoots, filepath.Join(s.home, root))
+var (
+	staticMoleCleanLeadingRoots = func() []string {
+		var out []string
+		for _, group := range moleGroups {
+			for _, rule := range group.rules {
+				out = append(out, moleLeadingRoots(rule.paths)...)
 			}
 		}
+		return out
+	}()
+	staticOwnerLeadingRoots = func() []string {
+		ownerRoots := append(append([]string{}, aiLauncherDirs...), extensionDirs...)
+		ownerRoots = append(ownerRoots, ".opencode/bin")
+		return moleLeadingRoots(ownerRoots)
+	}()
+)
+
+func (s *Scanner) scanWarningScopes(config PurgeRoots) []scanWarningScope {
+	cleanRoots := s.specRoots(cleanGroupSpecs(), "")
+	for _, root := range staticMoleCleanLeadingRoots {
+		cleanRoots = append(cleanRoots, filepath.Join(s.home, root))
 	}
 	var aiRoots []string
 	aiRoots = append(aiRoots, config.AbsolutePaths()...)
@@ -36,9 +49,7 @@ func (s *Scanner) scanWarningScopes(config PurgeRoots) []scanWarningScope {
 	softwareRoots = append(softwareRoots, appRoots...)
 	softwareRoots = append(softwareRoots, s.launchRoots()...)
 	softwareRoots = append(softwareRoots, "/opt/homebrew/Caskroom", "/usr/local/Caskroom", "/opt/homebrew/Cellar", "/usr/local/Cellar", "/opt/homebrew/bin", "/usr/local/bin", filepath.Join(s.home, "Library/Application Support/Setapp/Applications"))
-	ownerRoots := append(append([]string{}, aiLauncherDirs...), extensionDirs...)
-	ownerRoots = append(ownerRoots, ".opencode/bin")
-	for _, root := range moleLeadingRoots(ownerRoots) {
+	for _, root := range staticOwnerLeadingRoots {
 		if !filepath.IsAbs(root) {
 			root = filepath.Join(s.home, root)
 		}
@@ -79,7 +90,10 @@ func (s *Scanner) scanWarningRoots(config PurgeRoots) []string {
 // section produced no candidates. Global evidence stays available to runtime
 // diagnostics; module pages must not inherit another section's read failures.
 func (s *Scanner) scopedReadWarnings(config PurgeRoots) []map[string]any {
-	sections := s.scanWarningScopes(config)
+	return s.scopedReadWarningsWithScopes(config, s.scanWarningScopes(config))
+}
+
+func (s *Scanner) scopedReadWarningsWithScopes(config PurgeRoots, sections []scanWarningScope) []map[string]any {
 	// Include configured projects on external volumes as well as home reads.
 	allRoots := []string{s.home}
 	for _, section := range sections {

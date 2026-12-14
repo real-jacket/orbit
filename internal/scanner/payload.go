@@ -50,7 +50,13 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 	// Resolve the saved Mole project scope once. The displayed roots and the
 	// concurrent build scan must not read different revisions of purge_paths.
 	purgeRoots := s.PurgeRoots()
-	clearReadWarningsForRoots(s.scanWarningRoots(purgeRoots))
+	view := s.scanView()
+	warningScopes := view.scanWarningScopes(purgeRoots)
+	warningRoots := []string{s.home}
+	for _, section := range warningScopes {
+		warningRoots = append(warningRoots, section.roots...)
+	}
+	clearReadWarningsForRoots(warningRoots)
 	freeGB, totalGB := s.queryDiskSpace()
 	_, memTotalGB := s.queryMemoryUsage()
 	payload := FullScanPayload{
@@ -66,7 +72,6 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 	// shares only locked state (whitelist, read warnings, icon cache), so they
 	// run side by side, slowest first. The view shares one `ps` table and one
 	// lsof snapshot between them.
-	view := s.scanView()
 	view.projects = sync.OnceValue(func() projectDiscovery { return view.discoverProjects(purgeRoots.AbsolutePaths()) })
 	var wg sync.WaitGroup
 	for _, section := range []func(){
@@ -89,7 +94,7 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 	wg.Wait()
 	payload.Whitelist = s.UserWhitelistPaths()
 	payload.WhitelistWarnings = policy.Warnings
-	payload.ReadWarnings = s.scopedReadWarnings(purgeRoots)
+	payload.ReadWarnings = view.scopedReadWarningsWithScopes(purgeRoots, warningScopes)
 	return payload
 }
 
