@@ -13,12 +13,13 @@ import (
 // launchItem is one launchd plist that may belong to an installed app.
 type launchItem struct {
 	path, label, program string
+	arguments, bundleIDs []string
 }
 
 // launchRoots lists where launchd jobs live. Only the first is the user's own;
 // the other two are root-owned and can be listed but not removed here.
 func (s *Scanner) launchRoots() []string {
-	return []string{filepath.Join(s.home, "Library/LaunchAgents"), "/Library/LaunchAgents", "/Library/LaunchDaemons"}
+	return []string{filepath.Join(s.home, "Library/LaunchAgents"), filepath.Join(s.systemLibraryRoot(), "LaunchAgents"), filepath.Join(s.systemLibraryRoot(), "LaunchDaemons")}
 }
 
 // loadLaunchItems reads every launchd plist once per scan, so matching 200 apps
@@ -35,17 +36,17 @@ func (s *Scanner) loadLaunchItems() []launchItem {
 				continue
 			}
 			path := filepath.Join(root, entry.Name())
-			props, err := parsePlistFile(path)
+			values, err := parsePlistArraysFile(path)
 			if err != nil {
 				continue
 			}
-			// ProgramArguments is an array; parsePlist keeps its first element,
-			// which is the executable.
+			props := firstPlistStrings(values)
 			program := props["Program"]
 			if program == "" {
 				program = props["ProgramArguments"]
 			}
-			items = append(items, launchItem{path: path, label: props["Label"], program: program})
+			items = append(items, launchItem{path: path, label: props["Label"], program: program,
+				arguments: values["ProgramArguments"], bundleIDs: values["AssociatedBundleIdentifiers"]})
 		}
 	}
 	return items
@@ -58,9 +59,19 @@ func (l launchItem) belongsTo(appPath, bundleID string) bool {
 	if l.program != "" && withinPath(l.program, appPath) {
 		return true
 	}
+	for _, argument := range l.arguments {
+		if filepath.IsAbs(argument) && withinPath(filepath.Clean(argument), appPath) {
+			return true
+		}
+	}
 	id := strings.ToLower(bundleID)
 	if !strings.Contains(id, ".") || strings.HasPrefix(id, "local.app.") {
 		return false
+	}
+	for _, associated := range l.bundleIDs {
+		if strings.EqualFold(associated, bundleID) {
+			return true
+		}
 	}
 	for _, name := range []string{l.label, strings.TrimSuffix(filepath.Base(l.path), ".plist")} {
 		name = strings.ToLower(name)

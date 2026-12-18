@@ -242,6 +242,12 @@ func (s *Scanner) trashPaths(rawPaths []string, identities map[string]FileIdenti
 			}
 		}
 		// Dispatch runs off the UI thread; a timeout cannot cancel rename(2).
+		if hooks != nil && hooks.validate != nil {
+			if reason := hooks.validate(path); reason != "" {
+				outcome.Skipped = append(outcome.Skipped, TrashSkip{Path: path, Reason: reason})
+				continue
+			}
+		}
 		var unloaded []LaunchUnload
 		if hooks != nil {
 			unloaded = hooks.before(path)

@@ -4,6 +4,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/mymoles/mole-studio/internal/fsread"
 	"github.com/mymoles/mole-studio/internal/power"
 	"github.com/mymoles/mole-studio/internal/telemetry"
 )
@@ -44,6 +45,12 @@ type FullScanPayload struct {
 // BuildFullScanPayload measures the whole machine for the frontend's scan
 // complete event.
 func (s *Scanner) BuildFullScanPayload() FullScanPayload {
+	var payload FullScanPayload
+	fsread.WithBackgroundPriority(func() { payload = s.buildFullScanPayload() })
+	return payload
+}
+
+func (s *Scanner) buildFullScanPayload() FullScanPayload {
 	fullScanMu.Lock()
 	defer fullScanMu.Unlock()
 	policy := s.refreshWhitelist()
@@ -73,8 +80,7 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 	// run side by side, slowest first. The view shares one `ps` table and one
 	// lsof snapshot between them.
 	view.projects = sync.OnceValue(func() projectDiscovery { return view.discoverProjects(purgeRoots.AbsolutePaths()) })
-	var wg sync.WaitGroup
-	for _, section := range []func(){
+	runScanSections([]func(){
 		func() { payload.CleanGroups = view.scanCleanGroups() },
 		func() { payload.AppsList = view.scanInstalledApps() },
 		func() { payload.AIMoonBands = view.scanAICaches() },
@@ -84,18 +90,32 @@ func (s *Scanner) BuildFullScanPayload() FullScanPayload {
 		func() { payload.InstallerFiles = view.scanInstallerPackages() },
 		func() { payload.CleanExcludedRoots = view.cleanExcludedRoots() },
 		func() { payload.AIExcludedRoots = view.aiExcludedRoots() },
-	} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			section()
-		}()
-	}
-	wg.Wait()
+	})
 	payload.Whitelist = s.UserWhitelistPaths()
 	payload.WhitelistWarnings = policy.Warnings
 	payload.ReadWarnings = view.scopedReadWarningsWithScopes(purgeRoots, warningScopes)
 	return payload
+}
+
+func runScanSections(sections []func()) {
+	jobs := make(chan func())
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fsread.WithBackgroundPriority(func() {
+				for section := range jobs {
+					section()
+				}
+			})
+		}()
+	}
+	for _, section := range sections {
+		jobs <- section
+	}
+	close(jobs)
+	wg.Wait()
 }
 
 // scanView is the scanner a full scan runs its sections on: the same probes and
@@ -105,6 +125,7 @@ func (s *Scanner) scanView() *Scanner {
 	view := &Scanner{
 		home:            s.home,
 		appDirs:         s.appDirs,
+		systemLibrary:   s.systemLibrary,
 		systemTCCPath:   s.systemTCCPath,
 		processProbe:    s.processProbe,
 		handleProbe:     s.handleProbe,

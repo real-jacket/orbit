@@ -865,4 +865,6 @@
   D["其中挂载着另一个卷（{path}），不能整体移入废纸篓；请进入后处理其余子项"] = "Another volume is mounted inside ({path}), so it can't be moved to the Trash as a whole; open it and handle the other items";
   D["这里挂载着另一个卷，其中的内容不占用本卷空间，未计入体积"] = "Another volume is mounted here; its contents don't use space on this volume and aren't counted";
   I18N.add(D);
+  I18N.add({ "其中有未选中或受保护项目，或目录状态无法完整核验，保持原状": "Contains unchecked or protected items, or the directory cannot be fully verified; left in place" });
+  I18N.add({ "无法完整核验其他应用的 App Group 声明，保持原状": "Other apps' App Group declarations could not be fully verified; left in place" });
 })();

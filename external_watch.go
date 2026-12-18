@@ -24,8 +24,7 @@ func aiConversationRoots() []string {
 	}
 }
 
-// startExternalChangeWatch refreshes the scan when conversation files change
-// outside Orbit, without rescanning on every appended message.
+// Conversation changes mark hidden results stale without scanning on every appended message.
 func startExternalChangeWatch() {
 	go func() {
 		for _, root := range aiConversationRoots() {

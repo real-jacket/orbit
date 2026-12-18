@@ -27,7 +27,7 @@ func newTestScanner(t *testing.T) *Scanner {
 		cachedWhitelist = map[string]Whitelist{}
 		whitelistMu.Unlock()
 	})
-	return &Scanner{home: home}
+	return &Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }, handleProbe: func(string) (bool, error) { return false, nil }}
 }
 
 func writeFile(t *testing.T, path, content string) {

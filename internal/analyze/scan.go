@@ -5,13 +5,8 @@ package analyze
 // and the bookkeeping (restricted paths, aggregation, progress, cancellation)
 // that a treemap needs.
 //
-// It deliberately sticks to the standard library. getattrlistbulk would be
-// faster, but it is error-prone with bundles and volume boundaries, and the
-// first version of the analyzer has to be exact about what it counts before it
-// is fast. os.ReadDir plus one Lstat per entry is the expensive part, so the
-// walk is parallelized across directories: 10 filesystem threads statting
-// 2.3M inodes one at a time is dominated by syscall latency, and the kernel is
-// happy to run many of them at once.
+// Directory reads use the shared pure-Go filesystem reader. A small pool of
+// background workers counts files without crowding foreground CPU or I/O.
 //
 // # Concurrency model
 //
@@ -54,7 +49,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/mymoles/mole-studio/internal/fsread"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,6 +59,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/mymoles/mole-studio/internal/fsread"
 )
 
 const (
@@ -91,13 +87,8 @@ const (
 	largeFileThreshold = 100 << 20
 	maxLargeFiles      = 50
 
-	// Worker pool sizing. Lstat on a warm APFS volume is fast but has
-	// syscall latency, so oversubscribing the filesystem threads helps more
-	// than it hurts; above 32 workers the volume is the bottleneck and memory
-	// pressure starts to show.
-	workersPerCPU = 4
-	minWorkers    = 4
-	maxWorkers    = 32
+	minWorkers = 2
+	maxWorkers = 4
 
 	// cancelCheckEvery is how many entries a directory worker processes
 	// between ctx checks. Checking ctx.Err() per entry would add a lock to
@@ -248,7 +239,7 @@ func ScanTree(ctx context.Context, opts ScanOptions) (*Node, *ScanStats, error) 
 	for i := 0; i < workers; i++ {
 		go func() {
 			defer group.Done()
-			scanner.worker(queue)
+			fsread.WithBackgroundPriority(func() { scanner.worker(queue) })
 		}()
 	}
 	group.Wait()
@@ -436,10 +427,9 @@ type treeScanner struct {
 	lastReportAt    time.Time
 }
 
-// workerCount oversubscribes the CPUs a little: the workers spend most of
-// their time waiting on the filesystem, not on the CPU.
+// Leave CPU and filesystem capacity for foreground applications.
 func workerCount() int {
-	workers := runtime.GOMAXPROCS(0) * workersPerCPU
+	workers := runtime.GOMAXPROCS(0) / 3
 	if workers < minWorkers {
 		workers = minWorkers
 	}
@@ -451,6 +441,7 @@ func workerCount() int {
 
 // worker drains the queue until it is closed.
 func (s *treeScanner) worker(queue *dirQueue) {
+	var pacer fsread.ScanPacer
 	for {
 		job, ok := queue.pop()
 		if !ok {
@@ -463,6 +454,7 @@ func (s *treeScanner) worker(queue *dirQueue) {
 			queue.finish()
 			continue
 		}
+		pacer.Pace()
 		s.scanDir(job, queue)
 		queue.finish()
 	}

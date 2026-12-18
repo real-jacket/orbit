@@ -315,7 +315,7 @@ func TestAppCacheIncompleteMeasurementRemainsVisible(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
 	var paths []map[string]any
-	s := &Scanner{home: home}
+	s := &Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }}
 	if got := s.appendExisting([]string{path}, "cache", true, &paths); got != 0 {
 		t.Fatalf("unread bytes = %d", got)
 	}
@@ -458,7 +458,7 @@ func TestAIAgentSpecsIncludeCopilot(t *testing.T) {
 func TestCleanCatalogUsesPreciseSizesAndRealFileFacts(t *testing.T) {
 	home := fixtureHome(t)
 	path := fixtureDir(t, home, "Library/Caches/UnknownCache", 1234)
-	s := &Scanner{home: home}
+	s := &Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }}
 	row := rowsByID(s.scanCleanGroups())["user_caches"]
 	if row == nil || row["tier"] != "review" || row["checked"] != false || !strings.Contains(row["filesCount"].(string), "1 个文件") || row["lastMod"] == "本机扫描" {
 		t.Fatalf("generic cache is an unchecked inspection with actual facts: %v", row)

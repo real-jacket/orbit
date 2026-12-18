@@ -32,7 +32,7 @@ func ReadDir(ctx context.Context, path string) ([]os.DirEntry, error) {
 		read = &request{done: make(chan struct{}), deadline: deadline}
 		reads.pending[path] = read
 		go func() {
-			read.entries, read.err = os.ReadDir(path)
+			WithBackgroundPriority(func() { read.entries, read.err = os.ReadDir(path) })
 			close(read.done)
 		}()
 	}

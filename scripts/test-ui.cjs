@@ -33,7 +33,7 @@ function loadCallback(name, target = context) {
   assert.ok(start >= 0, `${name} exists`);
   vm.runInContext(script.slice(start, script.indexOf('\n};', start) + 4), target);
 }
-['selectedSubpaths', 'selectedSizeGb', 'toggleSubpathCheck', 'toggleAppSubpathCheck', 'toggleOrphanSubpathCheck', 'normalizeComparePath', 'scanResultsUsable', 'buildCleanEntries'].forEach(name => load(name));
+['selectedSubpaths', 'selectedSizeGb', 'toggleSubpathCheck', 'toggleAppSubpathCheck', 'toggleOrphanSubpathCheck', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'buildCleanEntries'].forEach(name => load(name));
 
 const app = { id: 'example', appPath: '/Applications/Example.app', checked: true, keepPersonal: true, subpaths: [
   { path: '/Applications/Example.app', kind: 'app', checked: false, sizeGb: 2 },
@@ -265,7 +265,7 @@ const receipts = vm.createContext({
   document: { getElementById() { return { classList: { contains() { return false; } } }; } },
 });
 receipts.window = receipts;
-['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
+['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
 ['rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY', 'NATIVE_RESULT_TIMEOUT_MS'].forEach(name => loadConst(name, receipts));
 receipts.recomputeDiskAnalyzeTotals = () => {};
 const partialGroup = { id: 'cache', name: 'Cache', path: '/tmp/cache', tier: 'safe', checked: true, sizeGb: 3, subpaths: [
@@ -485,7 +485,7 @@ assert.equal(receipts.STATE.historyLogs.length, 0, 'successful retry can finish 
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout(id) { if (id) timers[id - 1] = null; },
   });
   refresh.window = refresh;
-  ['hasNum', 'selectedSubpaths', 'normalizeComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'endRefreshing', 'armRefreshFallback', 'scheduleRefresh', 'noteNativeScanStarted', 'reconcileAfterScan', 'dropMovedFromLists', 'pruneCleanedRows'].forEach(name => load(name, refresh));
+  ['hasNum', 'selectedSubpaths', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'endRefreshing', 'armRefreshFallback', 'scheduleRefresh', 'noteNativeScanStarted', 'reconcileAfterScan', 'dropMovedFromLists', 'pruneCleanedRows'].forEach(name => load(name, refresh));
   vm.runInContext('var recentMoves = new Map(), REFRESH_DEBOUNCE_MS = 2500, refreshing = false, refreshTimer = 0, refreshGuard = 0, scanStartedAt = 0, lastMoveAt = 0', refresh);
   const fire = () => timers.splice(0).forEach(fn => fn && fn());
   vm.runInContext('scheduleRefresh(["/tmp/a"]); scheduleRefresh(["/tmp/b"])', refresh);
@@ -551,6 +551,7 @@ receipts.STATE.orphanLeftoversList = [];
 receipts.STATE.whitelist = ['old-protection'];
 receipts.STATE.deletedPathsRegistry = ['cache', '/tmp/cache'];
 load('applyAppSort', receipts);
+load('applyUninstallModeToApps', receipts);
 loadCallback('onNativeRealScanComplete', receipts);
 receipts.onNativeRealScanComplete({ cleanGroups: null, aiMoonBands: null, appsList: null, orphanLeftoversList: null, purgeItems: null, installerFiles: null, largeFiles: null, whitelist: null });
 for (const key of ['cleanGroups', 'aiMoonBands', 'appsList', 'orphanLeftoversList', 'purgeItems', 'installerFiles', 'largeFiles', 'whitelist']) {
@@ -567,6 +568,114 @@ receipts.movedApp = { entity: { id: 'example', appPath: '/Applications/Example.a
 const frozenRestore = vm.runInContext('buildRestoreData(frozenAppPlan, [movedApp], movedApp.paths)', receipts);
 assert.equal(frozenRestore.type, 'software', 'navigation during execution cannot reclassify the restoration record');
 assert.equal(frozenRestore.uninstallMode, 'standard', 'restore metadata uses the approved mode, not the current one');
+
+// 卸载模式、三区清单、整根回执和还原元数据必须一致。
+{
+  const U = vm.createContext({
+    STATE: { module: 'software', softwarePanelMode: 'apps', uninstallMode: 'standard', scanCompleted: true, homePath: '/Users/fixture', appsList: [], orphanLeftoversList: [], cleanGroups: [], aiMoonBands: [], purgeItems: [], installerFiles: [], collected: [], historyLogs: [], deletedPathsRegistry: [], freeDiskGb: 128 },
+    pendingTrashRequests: new Map(), pendingRestoreRequests: new Map(),
+    persistState() {}, updateSidebarBadges() {}, renderModule() {}, renderMenuBarTrayContent() {},
+    scheduleRefresh() {}, reconcileAfterScan() {}, recomputeDiskAnalyzeTotals() {}, showToast() {}, renderRuntimeBanner() {},
+    displayPath: value => value, UI_ICON: name => `<svg data-icon="${name}"></svg>`, fullMeasureButton: () => '',
+    document: { getElementById() { return { classList: { contains() { return false; } } }; } },
+  });
+  U.window = U;
+  ['absolutePath', 'hasNum', 'fmtDiskSizeGb', 'escHtml', 'jsq', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'scanRowsWithFailures', 'applyAppSort', 'applyUninstallModeToApps', 'setUninstallMode', 'toggleAppSubpathCheck', 'toggleAppCollapseRoot', 'appUninstallSummary', 'appUninstallPathsHTML', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, U));
+  ['fmtPartialGb', 'spSizeText', 'rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY'].forEach(name => loadConst(name, U));
+  loadCallback('onNativeRealScanComplete', U);
+  const root = '~/Library/Containers/org.example.product';
+  const model = { id: 'example', name: 'Example', appPath: '/Applications/Example.app', checked: false, keepPersonal: true, appSizeGb: 1, cacheSizeGb: 0.3, configSizeGb: 0.7, leftoverSizeGb: 1, subpaths: [
+    { path: '/Applications/Example.app', kind: 'app', sizeGb: 1, checked: true },
+    { path: root + '/Data/Library/Caches', kind: 'cache', sizeGb: 0.3, collapseRoot: root, checked: true },
+    { path: root + '/Data/Library/Preferences', kind: 'config', sizeGb: 0.7, collapseRoot: root, checked: false },
+    { path: '~/Library/LaunchAgents/org.example.product.plist', kind: 'launch', sizeGb: 0, checked: true },
+    { path: '/Library/Application Support/org.example.product', kind: 'config', sizeGb: 0, tier: 'protected', reason: '需要管理员权限，仅列出', checked: false },
+  ] };
+  const run = code => vm.runInContext(code, U);
+  const reset = () => U.onNativeRealScanComplete({ appsList: [JSON.parse(JSON.stringify(model))] });
+  for (const [mode, expected] of [['complete', [true, true, true, true, false]], ['standard', [true, true, false, true, false]], ['cache_only', [false, true, false, false, false]]]) {
+    run(`setUninstallMode('${mode}')`); reset();
+    const fresh = U.STATE.appsList[0];
+    assert.equal(fresh.keepPersonal, mode !== 'complete', mode + ' survives a new scan');
+    assert.deepEqual(Array.from(fresh.subpaths, sp => sp.checked), expected, mode + ' reapplies every path default');
+    assert.equal(fresh.checked, false, 'mode defaults cannot select an installed app without user action');
+    assert.match(run('appUninstallSummary(STATE.appsList[0], STATE.uninstallMode)'), mode === 'complete' ? /彻底卸载将移入废纸篓/ : mode === 'standard' ? /标准卸载将移除/ : /仅清缓存只清理/, 'inspecting an unselected app still describes its current preset');
+    const markup = run('appUninstallPathsHTML(STATE.appsList[0], 0, STATE.uninstallMode)');
+    const protectedSection = markup.match(/data-uninstall-section="protected">([\s\S]*?)<\/section>/)[1];
+    assert.doesNotMatch(protectedSection, /type="checkbox"|disabled/, 'protected paths have no grey checkbox');
+    assert.match(protectedSection, /data-icon="lock"/);
+    assert.match(protectedSection, /需要管理员权限，仅列出/);
+    assert.match(protectedSection, /在访达中显示/);
+    if (mode !== 'complete') {
+      const keepSection = markup.match(/data-uninstall-section="keep">([\s\S]*?)<\/section>/)[1];
+      assert.doesNotMatch(keepSection, /type="checkbox"|disabled/, 'retained paths use a label');
+      assert.match(keepSection, /当前模式保留/);
+      assert.match(keepSection, mode === 'cache_only' ? /切换至「标准卸载」或「彻底卸载」可一并处理应用与数据/ : /切换至「彻底卸载」可一并清理个人配置与容器/, 'retained guidance describes the current mode');
+      assert.match(keepSection, /class="path-label"[^>]+revealInFinder/, 'retained paths can be revealed in Finder');
+    }
+  }
+  run("setUninstallMode('complete')"); reset();
+  U.STATE.appsList[0].checked = true;
+  assert.match(run('appUninstallSummary(STATE.appsList[0], "complete")'), /彻底卸载将移入废纸篓/);
+  assert.doesNotMatch(run('appUninstallSummary(STATE.appsList[0], "complete")'), /仅清缓存只处理/);
+  assert.match(run('appUninstallPathsHTML(STATE.appsList[0], 0, "complete")'), /data-collapse-root="[^"]+"/);
+  U.root = root;
+  run('toggleAppCollapseRoot(0, root)');
+  assert.equal(U.STATE.appsList[0].subpaths.filter(sp => sp.collapseRoot).every(sp => !sp.checked), true, 'root deselection reaches every partition');
+  let rootMarkup = run('appUninstallPathsHTML(STATE.appsList[0], 0, "complete")');
+  assert.match(rootMarkup, /<details data-collapse-root=/, 'root deselection preserves the compact details row');
+  assert.match(rootMarkup, /aria-checked="false"/, 'an unselected root is unchecked');
+  assert.doesNotMatch(rootMarkup, /data-indeterminate="true"/);
+  run('toggleAppCollapseRoot(0, root)');
+  assert.equal(U.STATE.appsList[0].subpaths.filter(sp => sp.collapseRoot).every(sp => sp.checked), true);
+  run('toggleAppSubpathCheck(0, 2)');
+  rootMarkup = run('appUninstallPathsHTML(STATE.appsList[0], 0, "complete")');
+  assert.match(rootMarkup, /<details data-collapse-root=/, 'partial selection preserves the details row');
+  assert.match(rootMarkup, /data-indeterminate="true" aria-checked="mixed"/, 'partial selection exposes an accessible mixed state');
+  assert.ok(rootMarkup.includes('onclick="event.stopPropagation(); revealInFinder('), 'Finder clicks are isolated from summary toggles');
+  run('toggleAppCollapseRoot(0, root)');
+  assert.equal(U.STATE.appsList[0].subpaths.filter(sp => sp.collapseRoot).every(sp => sp.checked), true, 'clicking a mixed root selects every child');
+  U.STATE.appsList[0].subpaths[0].checked = false;
+  assert.match(run('appUninstallPathsHTML(STATE.appsList[0], 0, "complete")'), /<details data-collapse-root=/, 'the group remains available when the app bundle is unchecked');
+  U.STATE.appsList[0].subpaths[0].checked = true;
+  U.STATE.appsList[0].needsAdmin = true;
+  Object.assign(U.STATE.appsList[0].subpaths[0], { tier: 'protected', checked: false });
+  assert.match(run('appUninstallSummary(STATE.appsList[0], "complete")'), /无法自动删除主程序.*本次仅清理.*访达/);
+  U.STATE.appsList[0].running = true;
+  assert.match(run('appUninstallSummary(STATE.appsList[0], "complete")'), /应用正在运行，不能卸载/);
+  run('toggleAppSubpathCheck(0, 1)');
+  run('toggleAppSubpathCheck(0, 1)');
+  assert.equal(U.STATE.appsList[0].checked, false, 'subpath selection cannot authorize uninstalling a running app');
+  run("setUninstallMode('cache_only')");
+  run('toggleAppSubpathCheck(0, 1)');
+  run('toggleAppSubpathCheck(0, 1)');
+  assert.equal(U.STATE.appsList[0].checked, true, 'cache-only selection is still available for a running app');
+  run("setUninstallMode('complete')");
+  reset(); U.STATE.appsList[0].checked = true;
+  U.closeConfirmSheet = () => run('confirmedClean = null');
+  U.submitTrash = (entries, options) => U.pendingTrashRequests.set('collapsed', { entries, options, requested: entries.flatMap(e => e.paths).length });
+  run('confirmedClean = buildCleanEntries(); window.executeConfirmedClean()');
+  const old = U.STATE.appsList[0];
+  const actualRoot = U.STATE.homePath + root.slice(1);
+  U.resolveTrash({ requestId: 'collapsed', moved: [{ original: model.appPath, trashed: '/trash/Example.app' }, { original: actualRoot, trashed: '/trash/product' }, { original: U.STATE.homePath + model.subpaths[3].path.slice(1), trashed: '/trash/agent' }], failed: [], skipped: [], movedCount: 3 });
+  assert.equal(old.subpaths.filter(sp => sp.collapseRoot).every(sp => sp.cleaned && !sp.checked), true, 'an actual root receipt cleans all descendant rows');
+  assert.equal(old.cacheSizeGb, 0); assert.equal(old.configSizeGb, 0);
+  assert.equal(U.STATE.appsList.length, 0, 'an actual bundle move removes its row');
+  const history = U.STATE.historyLogs[0];
+  assert.equal(history.restoreData.paths.includes(actualRoot), true, 'restore manifest uses the moved root');
+  assert.equal(history.restoreData.paths.some(p => p.startsWith(actualRoot + '/')), false, 'restore manifest excludes former partitions');
+  assert.equal(history.restoreData.trashedPaths[actualRoot], '/trash/product');
+  U.restoreSnapshotEntities(history);
+  assert.equal(U.STATE.appsList[0].cacheSizeGb, 0.3, 'restored UI metadata retains the original measured cache');
+  assert.equal(U.STATE.appsList[0].subpaths.some(sp => sp.cleaned), false, 'restoration cannot reinsert cleaned partitions');
+  for (const file of ['en-ui.js', 'en-backend.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../Resources/src-ui/i18n/' + file), 'utf8'), U);
+  U.I18N.setLang('en', false);
+  assert.doesNotMatch(run('appUninstallSummary(STATE.appsList[0], "complete")'), /[㐀-鿿]/, 'complete mode summary is translated');
+  assert.doesNotMatch(run('appUninstallPathsHTML(STATE.appsList[0], 0, "complete")'), /[㐀-鿿]/, 'every uninstall section is translated');
+  run("setUninstallMode('cache_only')");
+  U.STATE.appsList[0].subpaths.at(-1).reason = '无法完整核验其他应用的 App Group 声明，保持原状';
+  assert.doesNotMatch(run('appUninstallPathsHTML(STATE.appsList[0], 0, "cache_only")'), /[㐀-鿿]/, 'cache-mode guidance and group verification reasons are translated');
+}
 load('escHtml');
 load('jsq');
 const unusualPath = "/tmp/Owner's &quot;cache\nfile\\name";
@@ -656,7 +765,7 @@ const analysis = vm.createContext({
   showToast() {}, renderModule() {}, updateSidebarBadges() {}, renderAnalyzeProgress() {}, rememberView() {}, console,
 });
 analysis.window = analysis;
-['hasNum', 'escHtml', 'displayPath', 'diskGbOf', 'fmtDiskSizeGb', 'uiLocale', 'fmtModified', 'normalizeComparePath', 'recomputeDiskAnalyzeTotals', 'findTileByPath',
+['hasNum', 'escHtml', 'displayPath', 'diskGbOf', 'fmtDiskSizeGb', 'uiLocale', 'fmtModified', 'normalizeComparePath', 'withinComparePath', 'recomputeDiskAnalyzeTotals', 'findTileByPath',
   'currentTiles', 'currentAggregated', 'analyzeScopeTotal', 'matchesSearch', 'analysisSelectedSmallItem', 'analysisVisibleTiles', 'restoreAnalysisSelection', 'currentLargeFiles', 'scanRowsWithFailures',
   'normalizeAggregated', 'squarifyRects', 'foldedTreemapTile', 'layoutTreemap', 'treemapPreviewHTML', 'absolutePath', 'permissionPaneForPath',
   'warningKind', 'groupRestrictedPaths', 'protectionReason'].forEach(name => load(name, analysis));
@@ -799,6 +908,11 @@ load('appCacheSummary', analysis);
 analysis.STATE.scanCompleted = true;
 assert.equal(vm.runInContext('appCacheSummary({subpaths:[]}).state', analysis), '未发现已识别缓存', 'missing recognized paths are not proof of no app cache');
 assert.equal(vm.runInContext('appCacheSummary({subpaths:[{kind:"cache",sizeGb:0.04,tier:"protected",reason:"正在运行"}]}).state', analysis), '安全保留');
+assert.equal(vm.runInContext('appCacheSummary({subpaths:[{kind:"cache",tier:"protected",reason:"正在运行"},{kind:"cache",tier:"protected",reason:"正在运行"}]}).detail', analysis), '正在运行', 'identical protected cache reasons appear only once');
+assert.equal(vm.runInContext('appCacheSummary({subpaths:[{kind:"cache",tier:"protected",reason:"正在运行"},{kind:"cache",tier:"protected",reason:"权限受限"},{kind:"cache",tier:"protected",reason:"正在运行"},{kind:"cache",tier:"protected"}]}).detail', analysis), '正在运行；权限受限', 'distinct protected cache reasons retain their first-seen order without duplicates');
+vm.runInContext('I18N.add({"正在运行":"Running","占用中":"Running","权限受限":"Permission restricted"}); I18N.setLang("en", false);', analysis);
+assert.equal(vm.runInContext('appCacheSummary({subpaths:[{kind:"cache",tier:"protected",reason:"正在运行"},{kind:"cache",tier:"protected",reason:"权限受限"},{kind:"cache",tier:"protected",reason:"占用中"}]}).detail', analysis), 'Running; Permission restricted', 'translated cache reasons are deduplicated with the English separator');
+vm.runInContext('I18N.setLang("zh", false);', analysis);
 assert.equal(vm.runInContext('appCacheSummary({subpaths:[{kind:"cache",sizeGb:null,partial:true}]}).size', analysis), '未读取', 'unread cache bytes do not turn into zero');
 assert.equal(vm.runInContext('appCacheSummary({cachePartial:true,subpaths:[]}).state', analysis), '测量未完成', 'failed cache discovery is different from no known cache');
 assert.equal(vm.runInContext('appCacheSummary({cachePartial:true,subpaths:[]}).size', analysis), '未读取', 'failed discovery never claims a zero-byte cache');

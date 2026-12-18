@@ -226,15 +226,7 @@ func TestMenuBarNavigationOpensCleanWithoutReview(t *testing.T) {
 }
 
 func TestSystemScanRequestsCoalesceButKeepOneFreshScan(t *testing.T) {
-	systemScanQueue.Lock()
-	previousRunning, previousAgain := systemScanQueue.running, systemScanQueue.again
-	systemScanQueue.running, systemScanQueue.again = false, false
-	systemScanQueue.Unlock()
-	t.Cleanup(func() {
-		systemScanQueue.Lock()
-		systemScanQueue.running, systemScanQueue.again = previousRunning, previousAgain
-		systemScanQueue.Unlock()
-	})
+	resetSystemScanQueue(t)
 	if !queueSystemScan() {
 		t.Fatal("first scan did not start")
 	}

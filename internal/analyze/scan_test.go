@@ -7,11 +7,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestWorkerCountLeavesCapacityForForegroundApps(t *testing.T) {
+	previous := runtime.GOMAXPROCS(0)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	for _, cores := range []int{1, 2, 4, 6, 9, 12, 32, 128} {
+		runtime.GOMAXPROCS(cores)
+		want := min(max(2, cores/3), 4)
+		if got := workerCount(); got != want {
+			t.Errorf("%d available cores: %d workers, want %d", cores, got, want)
+		}
+	}
+}
 
 // scanTestWrite creates a file of size bytes, including parent directories.
 func scanTestWrite(t *testing.T, path string, size int) {

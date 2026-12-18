@@ -167,6 +167,8 @@ func (s *Scanner) appDataCleanupReason(path string, live bool) string {
 		"Library/Group Containers", "Library/Preferences", "Library/Saved Application State",
 		"Library/WebKit", "Library/HTTPStorages", "Library/Application Scripts",
 		"Library/Cookies", "Library/Logs", "Library/Services", "Library/PreferencePanes",
+		"Library/SyncedPreferences", "Library/Autosave Information", "Library/QuickLook",
+		"Library/Spotlight", "Library/Internet Plug-Ins", "Library/Screen Savers", "Library/Input Methods",
 	} {
 		appData = appData || withinPath(path, filepath.Join(s.home, family))
 	}

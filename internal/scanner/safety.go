@@ -51,7 +51,7 @@ type builtinHomeRule struct {
 var (
 	builtinSystemRoots = []string{"/System", "/usr", "/bin", "/sbin", "/etc", "/dev", "/private/var/db"}
 	builtinCoreDirs    = []string{"/", "/Library", "/Applications", "/Users", "/private", "/var", "/tmp", "/private/tmp", "/private/var", "/private/var/folders", "/opt", "/Volumes"}
-	builtinLaunchRoots = []string{"/Library/LaunchAgents", "/Library/LaunchDaemons"}
+	builtinLaunchRoots = []string{"/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/Application Support", "/Library/Caches", "/Library/Preferences", "/Library/PrivilegedHelperTools"}
 	builtinUserDirs    = []string{"library", "documents", "desktop", "downloads", "pictures", "movies", "music", "public"}
 	builtinClaudePaths = []string{".claude/projects", ".claude/file-history", ".claude/history.jsonl"}
 	builtinMV3Segs     = []string{

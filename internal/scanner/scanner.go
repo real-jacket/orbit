@@ -15,21 +15,25 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/mymoles/mole-studio/internal/fsread"
 )
 
 // Scanner measures the disk. Use Shared.
 type Scanner struct {
-	home          string
-	systemTCCPath string // system-wide TCC.db fallback when the user-level file is absent
-	processProbe  func() (string, error)
-	appDirs       []string       // tests point the installed-app folders at a temp dir
-	optimizeRun   OptimizeRunner // tests inject a fake command runner for the optimize tasks
-	handleProbe   func(string) (bool, error)
-	installProbe  func(aiInstall) bool
-	builderProbe  func() ([]builderProc, error)
-	aiUnits       []aiSessionUnit         // set only on a scan-scoped view, never on Shared
-	projects      func() projectDiscovery // one discovery shared by build and worktree scans
-	slimProbe     *slimTools              // tests replace the signing and Gatekeeper probes of app slimming
+	home           string
+	systemTCCPath  string // system-wide TCC.db fallback when the user-level file is absent
+	processProbe   func() (string, error)
+	appDirs        []string                 // tests point the installed-app folders at a temp dir
+	systemLibrary  string                   // tests redirect read-only system remnants
+	appDirectories map[string][]os.DirEntry // immutable directory listings for one app scan
+	optimizeRun    OptimizeRunner           // tests inject a fake command runner for the optimize tasks
+	handleProbe    func(string) (bool, error)
+	installProbe   func(aiInstall) bool
+	builderProbe   func() ([]builderProc, error)
+	aiUnits        []aiSessionUnit         // set only on a scan-scoped view, never on Shared
+	projects       func() projectDiscovery // one discovery shared by build and worktree scans
+	slimProbe      *slimTools              // tests replace the signing and Gatekeeper probes of app slimming
 
 	// processTTL is how long display-time checks may reuse one `ps` table; zero
 	// means always ask. The move boundary (live) never reads the cached table.
@@ -227,7 +231,7 @@ var walkSlots = make(chan struct{}, 2)
 
 // walkWorkers is the process-wide pool of extra goroutines walks may spawn.
 // Keep it small to avoid CPU spikes; a walk with no free slot descends inline.
-var walkWorkers = make(chan struct{}, 2)
+var walkWorkers = make(chan struct{}, 1)
 
 // scanWalkBudget is how long one measured root may be walked. A full scan has
 // no file cap: a big cache is measured completely unless this runs out.
@@ -325,8 +329,11 @@ func mountWithin(path string) string {
 // returns the first directory read error. A zero total.deadline means no budget.
 func walkDir(dir string, maxFiles int, total *dirSize) error {
 	run := &walkRun{total: total, maxFiles: maxFiles}
-	run.visit(dir, true)
-	run.wg.Wait()
+	fsread.WithBackgroundPriority(func() {
+		var pacer fsread.ScanPacer
+		run.visit(dir, true, &pacer)
+		run.wg.Wait()
+	})
 	return run.err
 }
 
@@ -343,7 +350,8 @@ type walkRun struct {
 // visit adds the regular files of dir to the total and descends into its
 // subdirectories, in parallel while walkWorkers has room. The cap counts regular
 // files; directories cost nothing and are still visited while the budget lasts.
-func (r *walkRun) visit(dir string, root bool) {
+func (r *walkRun) visit(dir string, root bool, pacer *fsread.ScanPacer) {
+	pacer.Pace()
 	if r.stop.Load() {
 		return
 	}
@@ -396,10 +404,13 @@ func (r *walkRun) visit(dir string, root bool) {
 			r.wg.Add(1)
 			go func() {
 				defer func() { <-walkWorkers; r.wg.Done() }()
-				r.visit(sub, false)
+				fsread.WithBackgroundPriority(func() {
+					var childPacer fsread.ScanPacer
+					r.visit(sub, false, &childPacer)
+				})
 			}()
 		default:
-			r.visit(sub, false)
+			r.visit(sub, false, pacer)
 		}
 	}
 }
@@ -431,6 +442,9 @@ func (s *Scanner) scanProtection(path string) (Protection, bool) {
 }
 
 func (s *Scanner) scanProtectionAs(path string, relax func(rule string) bool) (Protection, bool) {
+	if s.systemLibrary != "" && withinPath(path, s.systemLibrary) {
+		return Protection{Pattern: s.systemLibrary, Reason: "需要管理员权限，仅列出"}, true
+	}
 	if protection, protected := builtinCleanupProtection(path, s.home, relax); protected {
 		return protection, true
 	}

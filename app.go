@@ -132,11 +132,11 @@ func run() {
 	// the Go form of applicationShouldHandleReopen.
 	mygo.App.OnActivate(func(hasVisibleWindows bool) {
 		if hasVisibleWindows {
-			requestExternalChangeScan()
+			requestActivationScan()
 			return
 		}
 		showMainWindow("")
-		requestExternalChangeScan()
+		requestActivationScan()
 	})
 
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
@@ -264,6 +264,7 @@ func showFlyout() {
 	w.Show()
 	w.SetTitle(appName + " " + L("菜单栏工具", "Menu bar panel"))
 	w.Focus()
+	requestActivationScan()
 	if fresh {
 		return // the new page asks for its state in OnDidFinishLoad; pushing now would send the payload twice
 	}

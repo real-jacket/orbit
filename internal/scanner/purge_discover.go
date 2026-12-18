@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mymoles/mole-studio/internal/fsread"
 )
 
 // Ported from tw93/Mole V1.70.0 lib/clean/purge_shared.sh MOLE_PURGE_TARGETS
@@ -104,16 +106,22 @@ func hasCacheDirTag(dir string) bool {
 // itself a project. Running past the deadline leaves one warning on the root.
 // Ported from tw93/Mole V1.72.0 lib/clean/project.sh scan_purge_targets
 func (s *Scanner) walkArtifacts(root string, deadline time.Time, out *[]artifactCandidate) []string {
+	walkSlots <- struct{}{}
+	defer func() { <-walkSlots }()
 	var repositories []string
-	if !s.walkArtifactsIn(root, root, 1, isPurgeProjectRoot(root), deadline, out, &repositories) {
-		recordReadWarning(root, "构建目录遍历达到扫描上限；只统计已访问路径")
-	}
+	fsread.WithBackgroundPriority(func() {
+		var pacer fsread.ScanPacer
+		if !s.walkArtifactsIn(root, root, 1, isPurgeProjectRoot(root), deadline, out, &repositories, &pacer) {
+			recordReadWarning(root, "构建目录遍历达到扫描上限；只统计已访问路径")
+		}
+	})
 	return repositories
 }
 
 // walkArtifactsIn reports false when it stopped at the deadline. depth is the
 // level of dir's children below the root.
-func (s *Scanner) walkArtifactsIn(root, dir string, depth int, rootIsProject bool, deadline time.Time, out *[]artifactCandidate, repositories *[]string) bool {
+func (s *Scanner) walkArtifactsIn(root, dir string, depth int, rootIsProject bool, deadline time.Time, out *[]artifactCandidate, repositories *[]string, pacer *fsread.ScanPacer) bool {
+	pacer.Pace()
 	if time.Now().After(deadline) {
 		return false
 	}
@@ -158,7 +166,7 @@ func (s *Scanner) walkArtifactsIn(root, dir string, depth int, rootIsProject boo
 		if isBundleDir(name) {
 			continue
 		}
-		if !s.walkArtifactsIn(root, path, depth+1, rootIsProject, deadline, out, repositories) {
+		if !s.walkArtifactsIn(root, path, depth+1, rootIsProject, deadline, out, repositories, pacer) {
 			return false
 		}
 	}
@@ -209,30 +217,8 @@ func artifactShape(path, name string) bool {
 // finish, which is no evidence either way.
 // Ported from tw93/Mole V1.70.0 lib/clean/project.sh purge_artifact_has_authored_content
 func hasAuthoredMarker(dir string, deadline time.Time) (found, complete bool) {
-	if time.Now().After(deadline) {
-		return false, false
-	}
-	items, err := listDirItems(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, false
-	}
-	for _, item := range items {
-		if item.name == ".git" || strings.HasSuffix(item.name, "-keypair.json") {
-			return true, true
-		}
-	}
-	complete = true
-	for _, item := range items {
-		if item.kind != itemDir {
-			continue
-		}
-		subFound, subComplete := hasAuthoredMarker(dir+"/"+item.name, deadline)
-		if subFound {
-			return true, true
-		}
-		complete = complete && subComplete
-	}
-	return false, complete
+	facts := inspectArtifactContent(dir, deadline, true)
+	return facts.authored, facts.complete
 }
 
 // gitTracksFiles asks the repository that owns path whether it tracks anything
@@ -261,6 +247,10 @@ func gitTracksFiles(path string) (tracked, known bool) {
 // back by default, which orbit shows as review (unchecked), not protected.
 // Ported from tw93/Mole V1.70.0 lib/clean/project.sh purge_node_modules_is_protected
 func nodeModulesGuard(path string, deadline time.Time) (review string) {
+	return nodeModulesGuardWithFacts(path, deadline, nil)
+}
+
+func nodeModulesGuardWithFacts(path string, deadline time.Time, facts *artifactContent) (review string) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "没能在时限内确认里面没有项目自己的文件，请确认后再清理"
@@ -289,7 +279,11 @@ func nodeModulesGuard(path string, deadline time.Time) (review string) {
 	if marker == nil {
 		return "没有找到锁文件或包管理器的安装记录，无法确认依赖能原样重装；确认项目还能重新安装后再清理（npm install、pnpm install 或 yarn install）"
 	}
-	found, complete := hasNewerFile(real, marker.ModTime().Unix(), deadline)
+	if facts == nil {
+		inspected := inspectArtifactContent(real, deadline, false)
+		facts = &inspected
+	}
+	found, complete := facts.newest > marker.ModTime().Unix(), facts.complete
 	if found {
 		return "安装之后有文件被改动过，可能是手动打的补丁；确认不需要后再清理，清理后重新执行 npm install（或 pnpm、yarn install）即可重建"
 	}
@@ -313,37 +307,70 @@ var (
 // hasNewerFile looks for a regular file modified after mtime, skipping tool
 // caches and records. complete is false when the walk could not finish.
 func hasNewerFile(dir string, mtime int64, deadline time.Time) (found, complete bool) {
-	if time.Now().After(deadline) {
-		return false, false
-	}
-	items, err := listDirItems(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, false
-	}
-	complete = true
-	for _, item := range items {
-		switch {
-		case item.kind == itemFile && item.mtime > mtime && !nodeToolFiles[item.name]:
-			return true, true
-		case item.kind == itemDir && !nodeToolDirs[item.name]:
-			subFound, subComplete := hasNewerFile(dir+"/"+item.name, mtime, deadline)
-			if subFound {
-				return true, true
+	facts := inspectArtifactContent(dir, deadline, false)
+	return facts.newest > mtime, facts.complete
+}
+
+type artifactContent struct {
+	authored bool
+	newest   int64
+	complete bool
+}
+
+// One bounded walk verifies authored content and dependency edits together.
+func inspectArtifactContent(root string, deadline time.Time, stopOnAuthored bool) artifactContent {
+	walkSlots <- struct{}{}
+	defer func() { <-walkSlots }()
+	facts := artifactContent{complete: true}
+	fsread.WithBackgroundPriority(func() {
+		var pacer fsread.ScanPacer
+		var walk func(string, bool)
+		walk = func(dir string, tool bool) {
+			pacer.Pace()
+			if time.Now().After(deadline) {
+				facts.complete = false
+				return
 			}
-			complete = complete && subComplete
+			items, err := listDirItems(dir)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				facts.complete = false
+				return
+			}
+			for _, item := range items {
+				if item.name == ".git" || strings.HasSuffix(item.name, "-keypair.json") {
+					facts.authored = true
+					if stopOnAuthored {
+						return
+					}
+				}
+				if !tool && item.kind == itemFile && !nodeToolFiles[item.name] {
+					facts.newest = max(facts.newest, item.mtime)
+				}
+				if item.kind == itemDir {
+					walk(filepath.Join(dir, item.name), tool || nodeToolDirs[item.name])
+					if stopOnAuthored && facts.authored {
+						return
+					}
+				}
+			}
 		}
-	}
-	return false, complete
+		walk(root, false)
+	})
+	return facts
 }
 
 // guardArtifact runs the content checks on a measured candidate.
 func guardArtifact(c *artifactCandidate, deadline time.Time) {
-	found, complete := hasAuthoredMarker(c.path, deadline)
+	fsread.WithBackgroundPriority(func() { guardArtifactAtPriority(c, deadline) })
+}
+
+func guardArtifactAtPriority(c *artifactCandidate, deadline time.Time) {
+	facts := inspectArtifactContent(c.path, deadline, true)
 	switch {
-	case found:
+	case facts.authored:
 		c.protect = "里面含有 .git 仓库或 *-keypair.json 密钥文件，可能是项目自己的内容，保持原状"
 		return
-	case !complete:
+	case !facts.complete:
 		c.unverified = "没能在时限内确认里面没有项目自己的文件，请确认后再清理"
 	}
 	if tracked, known := gitTracksFiles(c.path); tracked {
@@ -353,7 +380,7 @@ func guardArtifact(c *artifactCandidate, deadline time.Time) {
 		c.unverified = "没能在时限内确认里面没有项目自己的文件，请确认后再清理"
 	}
 	if c.name == "node_modules" {
-		if review := nodeModulesGuard(c.path, deadline); review != "" {
+		if review := nodeModulesGuardWithFacts(c.path, deadline, &facts); review != "" {
 			c.unverified = review
 		}
 	}
@@ -367,21 +394,23 @@ func (s *Scanner) measureArtifacts(found []artifactCandidate, probeDeadline time
 		out  []artifactCandidate
 		jobs = make(chan artifactCandidate)
 	)
-	for range 4 {
+	for range 2 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for c := range jobs {
-				size := s.fastDirectorySize(c.path, 0)
-				if size.bytes < minArtifactBytes && !size.partial {
-					continue
+			fsread.WithBackgroundPriority(func() {
+				for c := range jobs {
+					size := s.fastDirectorySize(c.path, 0)
+					if size.bytes < minArtifactBytes && !size.partial {
+						continue
+					}
+					c.bytes, c.files, c.partial, c.modified = size.bytes, size.files, size.partial, max(size.modified, modifiedTime(c.path))
+					guardArtifact(&c, probeDeadline)
+					mu.Lock()
+					out = append(out, c)
+					mu.Unlock()
 				}
-				c.bytes, c.files, c.partial, c.modified = size.bytes, size.files, size.partial, max(size.modified, modifiedTime(c.path))
-				guardArtifact(&c, probeDeadline)
-				mu.Lock()
-				out = append(out, c)
-				mu.Unlock()
-			}
+			})
 		}()
 	}
 	for _, c := range found {

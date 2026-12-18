@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mymoles/mole-studio/internal/fsread"
 )
 
 // largeFile is one file the large file list shows.
@@ -61,6 +63,18 @@ const largeFileBudget = 20 * time.Second
 // does not descend into app bundles or hidden directories. It reports false when
 // it stopped at the deadline; the caller records the single warning for root.
 func (s *Scanner) collectLargeFiles(root, dir string, deadline time.Time, out *[]largeFile) bool {
+	walkSlots <- struct{}{}
+	defer func() { <-walkSlots }()
+	complete := false
+	fsread.WithBackgroundPriority(func() {
+		var pacer fsread.ScanPacer
+		complete = s.collectLargeFilesPaced(root, dir, deadline, out, &pacer)
+	})
+	return complete
+}
+
+func (s *Scanner) collectLargeFilesPaced(root, dir string, deadline time.Time, out *[]largeFile, pacer *fsread.ScanPacer) bool {
+	pacer.Pace()
 	list := listDirItems
 	if dir == root {
 		list = listDirGuarded
@@ -79,7 +93,7 @@ func (s *Scanner) collectLargeFiles(root, dir string, deadline time.Time, out *[
 		path := dir + "/" + item.name
 		switch {
 		case item.kind == itemDir:
-			if !isPackage(item.name) && !s.collectLargeFiles(root, path, deadline, out) {
+			if !isPackage(item.name) && !s.collectLargeFilesPaced(root, path, deadline, out, pacer) {
 				return false
 			}
 		case item.kind == itemFile && item.bytes > 15_000_000:

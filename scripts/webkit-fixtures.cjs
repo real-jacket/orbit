@@ -202,6 +202,96 @@ add('apps-search', `switchModule('software'); handleSearch('canvas editor'); qaA
 add('apps-selection-confirm', `switchModule('software'); toggleAppCheck(0); openConfirmSheet(); await new Promise(r=>setTimeout(r,80)); qaAssert(document.querySelector('.app-shell').inert,'modal isolates background'); qaAssert(document.activeElement.textContent.includes('取消'),'cancel is initial focus'); qaAssert(document.getElementById('confirmModalItemsList').textContent.includes('Canvas Editor 0.app'),'exact app path is previewed');`);
 add('apps-no-bundle-confirm', `switchModule('software'); toggleAppCheck(0); toggleAppSubpathCheck(0,0); openConfirmSheet(); qaAssert(!document.getElementById('confirmModalItemsList').textContent.includes('/Applications/'),'unchecked bundle not previewed');qaAssert(document.getElementById('confirmModalTitle').textContent.includes('缓存与配置'),'preview cannot claim the app will be uninstalled');qaAssert(document.getElementById('heroStatSub').textContent.includes('保留应用'),'selection summary describes the actual selected paths');`);
 add('apps-cache-only', `switchModule('software'); setUninstallMode('cache_only'); toggleAppCheck(0); qaAssert(selectedSubpaths(STATE.appsList[0],STATE.uninstallMode).every(p=>p.kind==='cache'),'cache mode preserves config and app'); openConfirmSheet();`);
+const uninstallApp = { ...fixture.appsList[0], subpaths: [
+  fixture.appsList[0].subpaths[0],
+  { path: '~/Library/Containers/org.example.canvas.0/Data/Library/Caches', kind: 'cache', sizeGb: 0.3, size: '0.30 GB', checked: true, collapseRoot: '~/Library/Containers/org.example.canvas.0' },
+  { path: '~/Library/Containers/org.example.canvas.0/Data/Library/Preferences', kind: 'config', sizeGb: 0.2, size: '0.20 GB', checked: false, collapseRoot: '~/Library/Containers/org.example.canvas.0' },
+  { path: '~/Library/LaunchAgents/org.example.canvas.0.plist', kind: 'launch', sizeGb: 0, size: '0 B', checked: true },
+  { path: '/Library/Application Support/org.example.canvas.0', kind: 'config', sizeGb: 0, size: '0 B', checked: false, tier: 'protected', reason: '需要管理员权限，仅列出' },
+] };
+const uninstallPrep = `window.qaUninstallApp=${JSON.stringify(uninstallApp)};window.qaUninstallScan=()=>onNativeRealScanComplete({...structuredClone(qaFixture),appsList:[structuredClone(qaUninstallApp)]});switchModule('software');`;
+add('apps-complete-rescan-sections', uninstallPrep + `
+  setUninstallMode('complete');qaUninstallScan();
+  const app=STATE.appsList[0];
+  qaAssert(!app.keepPersonal&&app.subpaths.filter(p=>p.tier!=='protected').every(p=>p.checked),'a new scan keeps complete-mode path defaults');
+  qaAssert(!app.checked,'a new scan cannot authorize app removal');
+  qaAssert(document.querySelector('.uninstall-summary').textContent.includes('彻底卸载将移入废纸篓'),'an unselected app still describes its complete-mode preset');
+  toggleAppCheck(0);
+  qaAssert(document.querySelector('.bento-4').textContent.includes('清除配置')&&document.querySelector('.bento-4').textContent.includes('彻底卸载'),'the bento card follows complete mode');
+  qaAssert(document.querySelector('.uninstall-summary').textContent.includes('彻底卸载将移入废纸篓')&&!document.querySelector('.uninstall-summary').textContent.includes('仅清缓存只处理'),'the summary describes the selected mode');
+  const remove=document.querySelector('[data-uninstall-section="remove"]'),protectedPaths=document.querySelector('[data-uninstall-section="protected"]');
+  qaAssert(remove.querySelectorAll('input[type=checkbox]').length>0&&!protectedPaths.querySelector('input'),'protected paths are separate from selectable rows');
+  qaAssert(protectedPaths.querySelector('svg')&&protectedPaths.textContent.includes('需要管理员权限，仅列出')&&protectedPaths.querySelector('.finder-action').textContent.includes('在访达中显示'),'locked paths show a reason and a Finder action');
+  protectedPaths.querySelector('.finder-action').click();
+  qaAssert(__qa.actions.some(a=>a.action==='revealInFinder'&&a.path===qaUninstallApp.subpaths[4].path),'Finder receives the exact protected path');
+  let merged=remove.querySelector('[data-collapse-root]');
+  merged.querySelector('summary .path-label').click();
+  qaAssert(!merged.open&&__qa.actions.some(a=>a.action==='revealInFinder'&&a.path===qaUninstallApp.subpaths[1].collapseRoot),'root path reveals in Finder without expanding the details');
+  merged.open=true;
+  qaAssert(merged.textContent.includes('含缓存与配置')&&merged.querySelectorAll('.app-path-entry').length===2,'the merged root exposes both partitions');
+  merged.querySelector('.app-path-entry .path-label').click();
+  qaAssert(merged.open&&app.subpaths[1].checked&&__qa.actions.some(a=>a.action==='revealInFinder'&&a.path===app.subpaths[1].path),'child Finder clicks preserve details and selection');
+  merged.querySelectorAll('.app-path-entry input')[1].click();
+  merged=document.querySelector('[data-collapse-root]');
+  let rootCheck=merged.querySelector('summary input');
+  qaAssert(!app.subpaths[2].checked&&!rootCheck.checked&&rootCheck.indeterminate&&rootCheck.getAttribute('aria-checked')==='mixed','a partially selected root stays grouped and visibly mixed');
+  const mixedStyle=getComputedStyle(rootCheck),mixedMark=getComputedStyle(rootCheck,'::after');
+  qaAssert(mixedStyle.backgroundColor===getComputedStyle(document.querySelector('[data-uninstall-section="remove"] input:checked')).backgroundColor&&mixedMark.content==='""'&&mixedMark.borderTopWidth==='2px'&&mixedMark.borderTopStyle==='solid','a mixed root has an accent background and visible horizontal mark');
+  rootCheck.click();
+  rootCheck=document.querySelector('[data-collapse-root] summary input');
+  qaAssert(app.subpaths.filter(p=>p.collapseRoot).every(p=>p.checked)&&rootCheck.checked&&!rootCheck.indeterminate&&rootCheck.getAttribute('aria-checked')==='true','clicking a mixed root selects every child');
+  rootCheck.click();
+  qaAssert(app.subpaths.filter(p=>p.collapseRoot).every(p=>!p.checked),'the root checkbox deselects every child');
+  merged=document.querySelector('[data-collapse-root]');rootCheck=merged.querySelector('summary input');
+  qaAssert(!merged.open&&!rootCheck.checked&&!rootCheck.indeterminate&&rootCheck.getAttribute('aria-checked')==='false','root deselection keeps a compact unchecked details row');
+  rootCheck.click();
+  qaAssert(app.subpaths.filter(p=>p.collapseRoot).every(p=>p.checked)&&document.querySelector('[data-collapse-root] summary input').checked,'an unchecked root can select every child again');
+  qaAssert(!__qa.actions.some(a=>a.action==='trashRealPaths'),'mode and checkbox interactions never move files');
+`);
+add('apps-standard-cache-rescan-sections', uninstallPrep + `
+  for(const mode of ['standard','cache_only']){
+    setUninstallMode(mode);qaUninstallScan();
+    const app=STATE.appsList[0],keep=document.querySelector('[data-uninstall-section="keep"]');
+    qaAssert(app.keepPersonal&&!app.subpaths[2].checked,'retained config survives a new scan');
+    qaAssert(keep&&!keep.querySelector('input')&&keep.textContent.includes('保留'),'retained paths use labels without disabled checkboxes');
+    const hint=mode==='cache_only'?'切换至「标准卸载」或「彻底卸载」可一并处理应用与数据。':'切换至「彻底卸载」可一并清理个人配置与容器。';
+    qaAssert(keep.textContent.includes(t(hint)),'retained guidance describes everything the current mode preserves');
+    keep.querySelector('.path-label').click();
+    const keptPath=mode==='cache_only'?app.subpaths[0].path:app.subpaths[2].path;
+    qaAssert(__qa.actions.some(a=>a.action==='revealInFinder'&&a.path===keptPath),'retained paths can be revealed in Finder');
+    qaAssert(app.subpaths[0].checked===(mode==='standard')&&app.subpaths[3].checked===(mode==='standard'),'bundle and launch selection follow the preset');
+  }
+`);
+add('apps-complete-admin-warning', uninstallPrep + `
+  setUninstallMode('complete');qaUninstallApp.needsAdmin=true;Object.assign(qaUninstallApp.subpaths[0],{tier:'protected',reason:'需要管理员权限，仅列出'});qaUninstallScan();toggleAppCheck(0);
+  const warning=document.querySelector('.uninstall-summary.warning');
+  qaAssert(warning&&warning.getAttribute('role')==='status'&&warning.textContent.includes('无法自动删除主程序')&&warning.textContent.includes('本次仅清理')&&warning.textContent.includes('访达'),'complete mode clearly warns that the main bundle remains');
+  qaAssert(!selectedSubpaths(STATE.appsList[0],'complete').some(p=>p.kind==='app')&&!document.querySelector('[data-uninstall-section="protected"] input'),'the protected bundle cannot join automatic removal');
+`);
+add('apps-complete-root-receipt-restore', uninstallPrep + `
+  setUninstallMode('complete');qaUninstallScan();toggleAppCheck(0);openConfirmSheet();
+  const before=STATE.appsList[0];window.executeConfirmedClean();
+  const request=__qa.actions.find(a=>a.action==='trashRealPaths');
+  qaAssert(request&&request.paths.some(p=>p.endsWith('/Data/Library/Preferences')),'review submits the selected partitions');
+  const root=qaFixture.homePath+'/Library/Containers/org.example.canvas.0';
+  const moved=[qaUninstallApp.appPath,root,qaFixture.homePath+qaUninstallApp.subpaths[3].path.slice(1)].map((original,i)=>({original,trashed:qaFixture.homePath+'/.Trash/uninstall-'+i}));
+  onNativeTrashResult({requestId:request.requestId,moved,movedCount:moved.length,failed:[],skipped:[]});
+  qaAssert(before.subpaths.filter(p=>p.collapseRoot).every(p=>p.cleaned&&!p.checked)&&before.cacheSizeGb===0&&before.configSizeGb===0&&!STATE.appsList.length,'a root receipt updates every partition, total, and app row');
+  const history=STATE.historyLogs.find(h=>h.restoreData?.requestId===request.requestId);
+  qaAssert(history.restoreData.paths.includes(root)&&!history.restoreData.paths.some(p=>p.startsWith(root+'/'))&&history.restoreData.trashedPaths[root]===moved[1].trashed,'history records the actual atomic root and Trash location');
+  submitRestore(history,history.restoreData.paths);
+  const restore=__qa.actions.find(a=>a.action==='restoreTrashSnapshot');
+  qaAssert(restore.paths.includes(root)&&!STATE.appsList.length,'restore waits for the actual native receipt');
+  onNativeRestoreResult({requestId:restore.requestId,restored:restore.paths,failed:[]});
+  qaAssert(STATE.appsList.length===1&&STATE.appsList[0].cacheSizeGb===0.3&&STATE.appsList[0].configSizeGb===0.2&&!STATE.appsList[0].subpaths.some(p=>p.cleaned),'restoration recovers the original app metadata and children');
+`);
+add('apps-complete-english', uninstallPrep + `
+  await qaEn('complete uninstall',async()=>{setUninstallMode('complete');qaUninstallScan();toggleAppCheck(0);});
+  qaAssert(document.querySelector('.uninstall-summary').textContent.includes('Trash')&&!qaLeaks().length,'complete mode and every section are translated');
+  qaUninstallApp.needsAdmin=true;Object.assign(qaUninstallApp.subpaths[0],{tier:'protected',reason:'需要管理员权限，仅列出'});qaUninstallScan();toggleAppCheck(0);
+  await qaEn('administrator uninstall warning',async()=>{});
+  qaAssert(document.querySelector('.uninstall-summary.warning')&&!qaLeaks().length,'the protected-bundle warning is translated');
+`);
 add('clean-empty', `onNativeRealScanComplete({...structuredClone(qaFixture),cleanGroups:[]}); switchModule('clean'); qaAssert(document.querySelector('.empty-title').textContent.includes('未发现'),'empty scan has truthful state'); qaAssert(document.getElementById('primaryBtnText').closest('button').disabled,'empty scan cannot remove');`);
 add('clean-filter', `switchModule('clean'); setCleanFilter('review'); qaAssert(document.querySelectorAll('#moduleStage .list-row').length===1,'tier filter works');`);
 add('purge-installers-only', `onNativeRealScanComplete({...structuredClone(qaFixture),purgeItems:[]}); switchModule('purge'); qaAssert(document.getElementById('moduleStage').textContent.includes('Canvas Setup.dmg'),'installers remain selectable when no build artifacts exist');`);
@@ -270,8 +360,8 @@ add('apps-running-blocked', `switchModule('software');const idx=STATE.appsList.f
 add('apps-launch-items', `switchModule('software');const idx=STATE.appsList.findIndex(a=>a.subpaths.some(sp=>sp.kind==='launch'));selectAppRow(idx);
   const text=document.getElementById('moduleStage').textContent;
   qaAssert(text.includes('启动项')&&text.includes('需要管理员权限，仅列出'),'user launch item and the admin-only reason are listed');
-  const boxes=[...document.querySelectorAll('#moduleStage .subpath-item input[type=checkbox]')];const sys=STATE.appsList[idx].subpaths.findIndex(sp=>sp.tier==='protected');
-  qaAssert(boxes[sys].disabled&&!boxes[sys].checked,'root-owned launch item is not selectable');
+  const protectedPaths=document.querySelector('[data-uninstall-section="protected"]');
+  qaAssert(protectedPaths&&!protectedPaths.querySelector('input')&&protectedPaths.querySelector('svg')&&protectedPaths.querySelector('button'),'root-owned launch items use a lock and Finder action without disabled checkboxes');
   toggleAppCheck(idx);openConfirmSheet();const preview=document.getElementById('confirmModalItemsList').textContent;
   qaAssert(preview.includes('LaunchAgents/org.example.canvas.1.plist')&&!preview.includes('/Library/LaunchDaemons'),'only the user-level launch item joins the removal');`);
 add('clean-no-matches', `switchModule('clean');handleSearch('unmatched-keyword');qaAssert(getComputedStyle(document.querySelector('.master-detail-grid > .panel-card:nth-child(2)')).display==='none','unmatched cache inspector is hidden');`);

@@ -74,10 +74,12 @@ func (s *Scanner) appendExistingFor(app *uninstallApp, candidates []string, kind
 			continue
 		}
 		seen[key] = true
-		size := s.fastDirectorySize(candidate, appLeftoverFileCap)
-		if size.bytes <= 0 && !size.partial {
+		info, err := os.Lstat(candidate)
+		recordReadError(candidate, err)
+		if os.IsNotExist(err) || err == nil && (!info.IsDir() && !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
 			continue
 		}
+		size := s.fastDirectorySize(candidate, appLeftoverFileCap)
 		// A partial size is a lower bound; it never makes a path protected.
 		reason, ownedReason := s.CleanupReason(candidate), ""
 		if app != nil && kind == "config" {
@@ -146,7 +148,7 @@ func (s *Scanner) appCacheCandidates(name, bundleID string) []string {
 		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Logs/DiagnosticReports"), name+"_")...)
 		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Application Support/CrashReporter"), name+"_")...)
 	}
-	return uniqueAppPaths(paths)
+	return uniqueAppPaths(append(paths, s.extraAppCacheCandidates(name, bundleID)...))
 }
 
 var appSupportProducts = map[string]struct {
@@ -171,7 +173,15 @@ var appSupportProducts = map[string]struct {
 // Renaming ego lite.app to Citro Labs.app must not claim EgoUpdater or ego.
 func appDataAlias(value, bundleID string) bool {
 	product := appSupportProducts[strings.ToLower(bundleID)]
-	return appDataComponent(value) && !strings.EqualFold(value, product.sharedVendor)
+	if !appDataComponent(value) || strings.EqualFold(value, product.sharedVendor) {
+		return false
+	}
+	for _, vendor := range []string{"Apple", "Google", "Microsoft", "Adobe", "JetBrains", "Tencent", "Citro Labs", "BraveSoftware"} {
+		if strings.EqualFold(value, vendor) {
+			return false
+		}
+	}
+	return true
 }
 
 // These roots have a known product owner. A vendor's entire support folder can
@@ -356,14 +366,14 @@ func (s *Scanner) appConfigCandidates(name, bundleID string) []string {
 		)
 		paths = append(paths, s.matchingWildcardPaths(filepath.Join(s.home, "Library/Services"), "Open in "+name)...)
 	}
-	return uniqueAppPaths(paths)
+	return uniqueAppPaths(append(paths, s.extraAppConfigCandidates(name, bundleID)...))
 }
 
 // matchingSuffixDirs lists directories named exactly suffix or
 // <team-id>.<suffix>. Group Containers and Application Scripts use the team
 // prefix, but a group id that differs from the bundle id is not guessed.
 func (s *Scanner) matchingSuffixDirs(parentDir, suffix string) []string {
-	entries, err := readDirEntries(parentDir)
+	entries, err := s.appDirectoryEntries(parentDir)
 	if err != nil {
 		return nil
 	}
@@ -385,9 +395,14 @@ func (s *Scanner) matchingSuffixDirs(parentDir, suffix string) []string {
 // contain a separately selectable cache: that counted the bytes twice and let
 // complete-uninstall selections contain both a parent and its child.
 func partitionAppConfig(root string, caches []string) []string {
+	paths, _ := partitionAppConfigChecked(root, caches)
+	return paths
+}
+
+func partitionAppConfigChecked(root string, caches []string) ([]string, bool) {
 	for _, cache := range caches {
 		if withinPath(root, cache) {
-			return nil
+			return nil, true
 		}
 	}
 	containsCache := false
@@ -395,17 +410,24 @@ func partitionAppConfig(root string, caches []string) []string {
 		containsCache = containsCache || withinPath(cache, root)
 	}
 	if !containsCache {
-		return []string{root}
+		return []string{root}, true
+	}
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, false
 	}
 	entries, err := readDirEntries(root)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var paths []string
+	complete := true
 	for _, entry := range entries {
-		paths = append(paths, partitionAppConfig(filepath.Join(root, entry.Name()), caches)...)
+		parts, ok := partitionAppConfigChecked(filepath.Join(root, entry.Name()), caches)
+		paths = append(paths, parts...)
+		complete = complete && ok
 	}
-	return paths
+	return paths, complete
 }
 
 // defaultAppDirs are the folders scanInstalledApps reads when given none.
@@ -426,14 +448,25 @@ func (s *Scanner) defaultAppDirs() []string {
 
 // scanInstalledApps lists application bundles without truncating before sorting.
 func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
-	results := []map[string]any{}
-	launchItems := s.loadLaunchItems()
-	procs := s.runningProcesses()
 	if len(appDirs) == 0 {
 		appDirs = s.defaultAppDirs()
 	}
+	view := s.scanView()
+	view.openSnapshot = s.openSnapshot
+	if s.runningAppSnapshot != nil {
+		view.runningAppSnapshot = s.runningAppSnapshot
+	}
+	if !s.whitelistFrozen {
+		s.refreshWhitelist()
+	}
+	view.preloadAppDirectories(appDirs)
+	s = view
+	metadata := s.appMetadataInventory(appDirs)
+	results := []map[string]any{}
+	launchItems := s.loadLaunchItems()
+	procs := s.runningProcesses()
 	for _, dir := range appDirs {
-		items, err := readDirEntries(dir)
+		items, err := s.appDirectoryEntries(dir)
 		if err != nil {
 			continue
 		}
@@ -449,7 +482,11 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			if _, protected := s.scanProtection(fullPath); protected {
 				continue
 			}
-			info := readBundleInfo(fullPath)
+			meta, loaded := metadata.bundles[strings.ToLower(fullPath)]
+			if !loaded {
+				meta = readAppBundleMetadata(fullPath)
+			}
+			info := meta.info
 			name := info.displayName
 			if name == "" {
 				name = info.bundleName
@@ -484,7 +521,7 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				subpaths[0]["size"], subpaths[0]["sizeGb"] = "未读取", nil
 			}
 			var cacheCandidates, cacheRoots, configCandidates []string
-			aliases := []string{name, info.bundleName, strings.TrimSuffix(item, ".app")}
+			aliases := []string{name, info.bundleName, strings.TrimSuffix(item, ".app"), info.executable}
 			if bundleID != "" {
 				aliases = append(aliases, bundleID)
 			}
@@ -492,6 +529,23 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				cacheCandidates = append(cacheCandidates, s.appCacheCandidates(alias, bundleID)...)
 				cacheRoots = append(cacheRoots, appSupportRoots(s.home, alias, bundleID)...)
 				configCandidates = append(configCandidates, s.appConfigCandidates(alias, bundleID)...)
+			}
+			for _, id := range meta.ids {
+				if strings.EqualFold(id, bundleID) || len(metadata.ids[strings.ToLower(id)]) > 1 {
+					continue
+				}
+				cacheCandidates = append(cacheCandidates, s.appCacheCandidates(id, id)...)
+				configCandidates = append(configCandidates, s.appConfigCandidates(id, id)...)
+			}
+			for _, group := range meta.groups {
+				configCandidates = append(configCandidates, filepath.Join(s.home, "Library/Group Containers", group))
+			}
+			if len(info.executable) >= 4 && appDataAlias(info.executable, bundleID) {
+				for _, parent := range []string{"Library/Logs/DiagnosticReports", "Library/Application Support/CrashReporter"} {
+					for _, separator := range []string{"_", "-"} {
+						cacheCandidates = append(cacheCandidates, s.matchingWildcardPaths(filepath.Join(s.home, parent), info.executable+separator)...)
+					}
+				}
 			}
 			if appDataComponent(bundleID) {
 				cacheRoots = append(cacheRoots, filepath.Join(s.home, "Library/Containers", bundleID, "Data/Library/Caches"))
@@ -501,7 +555,7 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			// Report the measured cache and configuration sizes separately
 			// instead of splitting the leftover total with a made-up 80/20
 			// ratio; a group that was not found reports zero.
-			self := &uninstallApp{path: fullPath, name: name, bundleID: bundleID}
+			self := &uninstallApp{path: fullPath, name: name, bundleID: bundleID, aliases: aliases, ids: meta.ids}
 			cacheBytes := s.appendExistingFor(self, cacheCandidates, "cache", true, &subpaths)
 			cachePartial := info.err != nil && !os.IsNotExist(info.err) || len(scanReadWarningsForRoots(append(cacheRoots, cacheCandidates...))) > 0
 			var measuredCaches []string
@@ -511,13 +565,48 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				}
 			}
 			var configPaths []string
+			collapseRoots := map[string]bool{}
 			for _, root := range configCandidates {
-				configPaths = append(configPaths, partitionAppConfig(root, measuredCaches)...)
+				parts, complete := partitionAppConfigChecked(root, measuredCaches)
+				configPaths = append(configPaths, parts...)
+				if complete && (len(parts) != 1 || parts[0] != root) && s.safeAppCollapseRoot(root, *self, false) {
+					collapseRoots[root] = true
+				}
 			}
 			configBytes := s.appendExistingFor(self, uniqueAppPaths(configPaths), "config", false, &subpaths)
+			for _, subpath := range subpaths {
+				path := s.expand(subpath["path"].(string))
+				for root := range collapseRoots {
+					if path != root && withinPath(path, root) {
+						subpath["collapseRoot"] = s.relativize(root)
+					}
+				}
+				groupRoot := filepath.Join(s.home, "Library/Group Containers")
+				if withinPath(path, groupRoot) && len(path) > len(groupRoot) {
+					group := strings.SplitN(path[len(groupRoot)+1:], "/", 2)[0]
+					if reason := metadata.groupReason(group, *self, nil); reason != "" {
+						subpath["tier"], subpath["checked"], subpath["reason"] = "protected", false, reason
+					}
+				}
+			}
+			var systemCandidates []string
+			for _, alias := range aliases {
+				systemCandidates = append(systemCandidates, s.systemAppCandidates(alias, bundleID)...)
+			}
+			systemStart := len(subpaths)
+			s.appendExistingFor(nil, uniqueAppPaths(systemCandidates), "config", false, &subpaths)
+			for _, subpath := range subpaths[systemStart:] {
+				subpath["tier"], subpath["checked"], subpath["reason"] = "protected", false, "需要管理员权限，仅列出"
+			}
 			// Launch items travel with the app but are not part of the cache or
 			// config totals. Root-owned ones are refused by CleanupReason.
 			launchPaths := launchPathsFor(launchItems, fullPath, bundleID)
+			for _, id := range meta.ids {
+				if len(metadata.ids[strings.ToLower(id)]) == 1 {
+					launchPaths = append(launchPaths, launchPathsFor(launchItems, fullPath, id)...)
+				}
+			}
+			launchPaths = uniqueAppPaths(launchPaths)
 			s.appendExisting(launchPaths, "launch", true, &subpaths)
 			impact := "仅把勾选的应用、缓存或配置路径移入废纸篓；受保护的路径保留。"
 			if len(launchPaths) > 0 {
@@ -585,6 +674,7 @@ type bundleInfo struct {
 	bundleName   string
 	identifier   string
 	shortVersion string
+	executable   string
 	err          error
 }
 
@@ -634,6 +724,7 @@ func readBundleInfo(path string) bundleInfo {
 		bundleName:   props["CFBundleName"],
 		identifier:   props["CFBundleIdentifier"],
 		shortVersion: props["CFBundleShortVersionString"],
+		executable:   props["CFBundleExecutable"],
 	}
 }
 
@@ -641,7 +732,7 @@ func readBundleInfo(path string) bundleInfo {
 // prefix, then makes them full paths. An empty prefix matches everything.
 func (s *Scanner) matchingWildcardPaths(parentDir, prefix string) []string {
 	expanded := s.expand(parentDir)
-	items, err := readDirEntries(expanded)
+	items, err := s.appDirectoryEntries(expanded)
 	if err != nil {
 		return nil
 	}

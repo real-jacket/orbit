@@ -17,7 +17,7 @@ func TestMeasurePathFullyScope(t *testing.T) {
 	if err := os.Symlink(ok, link); err != nil {
 		t.Fatal(err)
 	}
-	s := &Scanner{home: home}
+	s := &Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }}
 	for _, tc := range []struct{ name, path, want string }{
 		{"outside home", outside, "家目录"},
 		{"home itself", home, "家目录"},
@@ -46,7 +46,7 @@ func TestMeasurePathFullyIgnoresTheScanFileCap(t *testing.T) {
 	for i := 0; i < scanCap+5; i++ {
 		writeTestFile(t, filepath.Join(dir, "d", strings.Repeat("a", 1)+itoa64(int64(i))), 0)
 	}
-	s := &Scanner{home: home}
+	s := &Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }}
 	if capped := s.fastDirectorySize(dir, scanCap); !capped.partial {
 		t.Fatalf("fixture must exceed the scan cap: %+v", capped)
 	}
@@ -58,7 +58,7 @@ func TestMeasurePathFullyIgnoresTheScanFileCap(t *testing.T) {
 func TestMeasurePathFullyReportsAnExpiredBudget(t *testing.T) {
 	home := fixtureHome(t)
 	dir := fixtureDir(t, home, "Library/Application Support/Slow", 4096)
-	got := (&Scanner{home: home}).measureFully(dir, time.Nanosecond)
+	got := (&Scanner{home: home, processProbe: func() (string, error) { return "/sbin/launchd\n", nil }}).measureFully(dir, time.Nanosecond)
 	if !got.OK || !got.Partial || !strings.Contains(got.Reason, "超过") {
 		t.Fatalf("an expired budget must be reported as partial with a reason: %+v", got)
 	}

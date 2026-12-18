@@ -895,6 +895,14 @@
   .app-cache-note { padding-block: var(--space-2); border-top: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
   .app-path-entry { display: flex; flex-direction: column; gap: var(--space-1); }
   .app-path-entry .row-sub { padding-inline: var(--space-2); white-space: normal; }
+  .uninstall-summary { line-height:1.6; padding:10px; border:1px solid var(--border-subtle); border-radius:8px; font-size:11px; color:var(--text-secondary); }
+  .uninstall-summary.warning { color:var(--accent-amber); border-color:var(--accent-amber); background:color-mix(in srgb, var(--accent-amber) 8%, transparent); }
+  .uninstall-path-section { display:flex; flex-direction:column; gap:6px; }
+  .uninstall-path-section h3 { font-size:11px; margin:10px 0 2px; color:var(--text-secondary); }
+  .uninstall-path-section details > summary { cursor:pointer; }
+  .uninstall-path-section details > .app-path-entry { margin:6px 0 0 14px; }
+  .uninstall-path-section .path-label { overflow:hidden; text-overflow:ellipsis; min-width:0; border:0; background:transparent; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .uninstall-path-section .finder-action { font-size:10px; padding:3px 6px; flex-shrink:0; }
   .row-title.has-meta { display: flex; align-items: center; gap: var(--space-2); }
   .row-title.has-meta > .row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .row-title.has-meta > .row-meta { flex: none; color: var(--text-secondary); font-size: 10.5px; font-weight: 500; }
@@ -1758,8 +1766,9 @@
     text-align: center;
     line-height: 16px;
   }
-  input[type="checkbox"]:hover:not(:disabled):not(:checked) { border-color: var(--text-muted); }
-  input[type="checkbox"]:checked {
+  input[type="checkbox"]:hover:not(:disabled):not(:checked):not(:indeterminate) { border-color: var(--text-muted); }
+  input[type="checkbox"]:checked,
+  input[type="checkbox"]:indeterminate {
     background: var(--accent-primary); border-color: var(--accent-primary);
   }
   input[type="checkbox"]:checked::after {
@@ -1767,6 +1776,12 @@
     width: 30%; height: 55%;
     border: solid var(--accent-ink); border-width: 0 1.8px 1.8px 0;
     transform: translate(-50%, -50%) rotate(42deg);
+  }
+  input[type="checkbox"]:indeterminate::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 56%; height: 0;
+    border: 0; border-top: 2px solid var(--accent-ink); border-radius: 1px;
+    transform: translate(-50%, -50%);
   }
   input[type="checkbox"]:disabled { opacity: 0.42; cursor: not-allowed; }
   input[type="text"], input[type="search"] { font-family: var(--font-sans); }
@@ -2917,7 +2932,7 @@ function reconcileAfterScan() {
   else if (!refreshTimer) armRefreshFallback();
 }
 function dropMovedFromLists(moved) {
-  const hit = p => !!p && moved.has(normalizeComparePath(p));
+  const hit = p => [...moved].some(root => withinComparePath(p, root));
   ['cleanGroups', 'aiMoonBands', 'orphanLeftoversList', 'appsList'].forEach(key => {
     STATE[key] = (STATE[key] || []).filter(row => !(key === 'appsList' && hit(row.appPath))).map(row => {
       const gone = (row.subpaths || []).filter(sp => hit(sp.path)).map(sp => sp.path);
@@ -3022,6 +3037,12 @@ function normalizeComparePath(path) {
   return home ? (home + trimmed.slice(1)).replace(/\/+$/, '') || '/' : trimmed;
 }
 
+function withinComparePath(path, root) {
+  if (!path || !root) return false;
+  const p = normalizeComparePath(path), r = normalizeComparePath(root);
+  return p === r || p.startsWith(r + '/');
+}
+
 function resolveTrash(res) {
   if (!res || !res.requestId) return;
   const key = String(res.requestId);
@@ -3042,25 +3063,28 @@ function resolveTrash(res) {
   const movedSet = new Set(movedRaw.concat(Array.isArray(res.movedPaths) ? res.movedPaths : []).filter(Boolean).map(normalizeComparePath));
   const failedByPath = new Map();
   const skippedByPath = new Map();
-  (Array.isArray(res.failed) ? res.failed : []).forEach(f => { if (f && f.path) failedByPath.set(String(f.path), String(f.error || '移入废纸篓失败')); });
-  (Array.isArray(res.skipped) ? res.skipped : []).forEach(s => { if (s && s.path) skippedByPath.set(String(s.path), String(s.reason || '受保护或正在使用')); });
+  (Array.isArray(res.failed) ? res.failed : []).forEach(f => { if (f && f.path) failedByPath.set(normalizeComparePath(f.path), String(f.error || '移入废纸篓失败')); });
+  (Array.isArray(res.skipped) ? res.skipped : []).forEach(s => { if (s && s.path) skippedByPath.set(normalizeComparePath(s.path), String(s.reason || '受保护或正在使用')); });
 
   const movedEntries = [], failedEntries = [], failedPaths = [], skippedPaths = [];
   pending.entries.forEach(entry => {
-    const okPaths = entry.paths.filter(p => movedSet.has(normalizeComparePath(p)));
+    const okPaths = entry.paths.filter(p => [...movedSet].some(root => withinComparePath(p, root)));
     if (okPaths.length) {
-      try { if (typeof entry.commit === 'function') entry.commit(okPaths); } catch (e) {}
+      const actualPaths = [...movedSet].filter(root => okPaths.some(p => withinComparePath(p, root)));
+      try { if (typeof entry.commit === 'function') entry.commit(actualPaths); } catch (e) {}
       const movedGb = okPaths.length === entry.paths.length ? entry.sizeGb : entry.sizeByPath
         ? okPaths.reduce((sum, p) => sum + (Number(entry.sizeByPath[p]) || 0), 0) : null;
-      movedEntries.push({ ...entry, paths: okPaths, sizeGb: movedGb });
+      movedEntries.push({ ...entry, paths: actualPaths, sizeGb: movedGb });
     }
-    const missing = entry.paths.filter(p => !movedSet.has(normalizeComparePath(p)));
+    const missing = entry.paths.filter(p => !okPaths.includes(p));
     if (!missing.length) return;
     const failed = [], skipped = [];
     missing.forEach(p => {
       const key = String(p);
-      if (skippedByPath.has(key)) skipped.push({ path: key, reason: skippedByPath.get(key) });
-      else failed.push({ path: key, error: failedByPath.get(key) || (res.timedOut ? '系统未在 45 秒内返回回执' : '未移入废纸篓') });
+      const skip = [...skippedByPath].find(([root]) => withinComparePath(p, root));
+      const failure = [...failedByPath].find(([root]) => withinComparePath(p, root));
+      if (skip) skipped.push({ path: key, reason: skip[1] });
+      else failed.push({ path: key, error: failure?.[1] || (res.timedOut ? '系统未在 45 秒内返回回执' : '未移入废纸篓') });
     });
     entry.failedPaths = failed;
     entry.skippedPaths = skipped;
@@ -3605,6 +3629,7 @@ window.onNativeRealScanComplete = function(payload) {
   }
   if (payload.appsList === null || Array.isArray(payload.appsList)) {
     STATE.appsList = scanRowsWithFailures(payload.appsList || [], STATE.appsList);
+    applyUninstallModeToApps(STATE.appsList, STATE.uninstallMode || 'standard');
     applyAppSort();
     STATE.selectedAppIdx = 0;
   }
@@ -4877,21 +4902,22 @@ function appCacheSummary(app) {
   const size = fmtPartialGb(bytes, partial);
   if (partial) return { size, state: '测量未完成', detail: app.cachePartial ? t('缓存路径未能全部读取，显示值只是已测量下限；请查看本模块的读取告警并重新扫描。') : t('缓存有未读取的部分，显示值只是已测量下限；未读取不等于没有缓存，不影响清理。') };
   const available = paths.some(sp => sp.tier !== 'protected');
-  return { size, state: available ? '已测量' : '安全保留', detail: available ? t('仅清缓存只处理明确勾选的缓存路径，保留应用和个人配置。') : paths.map(sp => sp.reason).filter(Boolean).map(r => t(r)).join(I18N.lang === 'en' ? '; ' : '；') || t('缓存已测量，但受保护，不能加入清理。') };
+  return { size, state: available ? '已测量' : '安全保留', detail: available ? t('仅清缓存只处理明确勾选的缓存路径，保留应用和个人配置。') : [...new Set(paths.map(sp => sp.reason).filter(Boolean).map(r => t(r)))].join(I18N.lang === 'en' ? '; ' : '；') || t('缓存已测量，但受保护，不能加入清理。') };
 }
 function markSubpathsMoved(item, paths) {
   const moved = new Set(paths.map(normalizeComparePath));
+  const movedKinds = new Set();
   (item.subpaths || []).forEach(sp => {
-    if (moved.has(normalizeComparePath(sp.path))) { sp.cleaned = true; sp.checked = false; }
+    if ([...moved].some(root => withinComparePath(sp.path, root))) { movedKinds.add(sp.kind); sp.cleaned = true; sp.checked = false; }
   });
   const remaining = (item.subpaths || []).filter(sp => !sp.cleaned);
   const remainingGb = remaining.reduce((sum, sp) => sum + (Number(sp.sizeGb) || 0), 0);
   if ('sizeGb' in item) item.sizeGb = remainingGb;
   if ('leftoverSizeGb' in item) item.leftoverSizeGb = remainingGb;
   // 应用行的缓存/配置分项也按剩下的子路径重算，详情和合计才不会还带着已移走的体积。
-  for (const kind of ['cache', 'config', 'app']) if (kind + 'SizeGb' in item) item[kind + 'SizeGb'] = remaining.filter(sp => sp.kind === kind).reduce((n, sp) => n + (Number(sp.sizeGb) || 0), 0);
-  if ('cacheSizeGb' in item) item.leftoverSizeGb = item.cacheSizeGb + item.configSizeGb;
-  item.checked = selectedSubpaths(item).length > 0;
+  for (const kind of ['cache', 'config', 'app']) if (movedKinds.has(kind) && kind + 'SizeGb' in item) item[kind + 'SizeGb'] = remaining.filter(sp => sp.kind === kind).reduce((n, sp) => n + (Number(sp.sizeGb) || 0), 0);
+  if ('cacheSizeGb' in item) item.leftoverSizeGb = (Number(item.cacheSizeGb) || 0) + (Number(item.configSizeGb) || 0);
+  item.checked = selectedSubpaths(item, item.appPath ? STATE.uninstallMode || 'standard' : undefined).length > 0;
   item.cleaned = !remaining.length;
   item.failed = false;
   item.failedReason = '';
@@ -5181,15 +5207,14 @@ function toggleOrphanSubpathCheck(orphanIdx, subIdx) {
   renderModule();
 }
 
-function setUninstallMode(mode) {
-  STATE.uninstallMode = mode;
-  STATE.appsList.forEach(app => {
+function applyUninstallModeToApps(apps, mode) {
+  apps.forEach(app => {
     app.keepPersonal = (mode !== 'complete');
     if (Array.isArray(app.subpaths)) {
       app.subpaths.forEach(sp => {
-        if (sp.tier === 'protected') sp.checked = false;
+        if (app.tier === 'protected' || sp.tier === 'protected' || sp.cleaned) sp.checked = false;
         else if (mode === 'standard') sp.checked = (sp.kind === 'app' || sp.kind === 'cache' || sp.kind === 'launch');
-        else if (mode === 'complete') sp.checked = true;
+        else if (mode === 'complete') sp.checked = ['app', 'cache', 'config', 'launch'].includes(sp.kind);
         else if (mode === 'cache_only') sp.checked = (sp.kind === 'cache');
       });
     }
@@ -5197,6 +5222,11 @@ function setUninstallMode(mode) {
       app.checked = !(app.running && mode !== 'cache_only') && selectedSubpaths(app, mode).length > 0;
     }
   });
+}
+
+function setUninstallMode(mode) {
+  STATE.uninstallMode = mode;
+  applyUninstallModeToApps(STATE.appsList, mode);
   persistState();
   applyAppSort();
   updateSidebarBadges();
@@ -5210,12 +5240,71 @@ function setUninstallMode(mode) {
 function toggleAppSubpathCheck(appIdx, subIdx) {
   const app = STATE.appsList[appIdx];
   if (!app || !app.subpaths || !app.subpaths[subIdx]) return;
-  if (app.subpaths[subIdx].tier === 'protected') return;
+  if (app.subpaths[subIdx].tier === 'protected' || app.subpaths[subIdx].cleaned) return;
   app.subpaths[subIdx].checked = !app.subpaths[subIdx].checked;
-  app.checked = selectedSubpaths(app, STATE.uninstallMode || 'standard').length > 0;
+  const mode = STATE.uninstallMode || 'standard';
+  app.checked = !(app.running && mode !== 'cache_only') && selectedSubpaths(app, mode).length > 0;
   persistState();
   updateSidebarBadges();
   renderModule();
+}
+
+function toggleAppCollapseRoot(appIdx, root) {
+  const app = STATE.appsList[appIdx];
+  if (!app || STATE.uninstallMode !== 'complete') return;
+  const children = (app.subpaths || []).filter(sp => sp.collapseRoot === root && !sp.cleaned);
+  if (!children.length || children.some(sp => sp.tier === 'protected')) return;
+  const checked = !children.every(sp => sp.checked !== false);
+  children.forEach(sp => { sp.checked = checked; });
+  app.checked = !app.running && selectedSubpaths(app, 'complete').length > 0;
+  persistState(); updateSidebarBadges(); renderModule();
+}
+
+function appUninstallSummary(app, mode) {
+  const paths = selectedSubpaths(app, mode);
+  const size = fmtPartialGb(paths.reduce((sum, sp) => sum + (Number(sp.sizeGb) || 0), 0), paths.some(sp => sp.partial));
+  if (app.running && mode !== 'cache_only') return t('应用正在运行，不能卸载。先正常退出，再重新扫描。');
+  if (mode === 'complete' && app.needsAdmin) return t('应用本体需要管理员权限，orbit 无法自动删除主程序；本次仅清理所选用户级残留（共 {n} 项，体积 {size}），主程序请在访达中手动拖入废纸篓。', { n: paths.length, size });
+  if (mode !== 'cache_only' && !paths.some(sp => sp.kind === 'app')) return t('应用本体未选中或受保护；本次仅处理所选残留（共 {n} 项，体积 {size}），主程序保持原状。', { n: paths.length, size });
+  if (mode === 'complete') return t('彻底卸载将移入废纸篓：应用本体、缓存、个人配置与容器、用户级启动项（共 {n} 项，体积 {size}）。', { n: paths.length, size });
+  if (mode === 'standard') return t('标准卸载将移除应用本体、缓存与用户级启动项，保留个人配置（{size}）。', { size: fmtDiskSizeGb(app.configSizeGb) });
+  return t('仅清缓存只清理所选缓存路径，保留应用本体与个人配置。');
+}
+
+function appUninstallPathsHTML(app, appIdx, mode) {
+  const active = (app.subpaths || []).map((sp, idx) => ({ sp, idx })).filter(({ sp }) => !sp.cleaned);
+  const protectedPaths = active.filter(({ sp }) => app.tier === 'protected' || sp.tier === 'protected');
+  const allowed = active.filter(item => !protectedPaths.includes(item));
+  const retained = allowed.filter(({ sp }) => mode === 'cache_only' && sp.kind !== 'cache' || mode === 'standard' && sp.kind === 'config' && app.keepPersonal);
+  const removable = allowed.filter(item => !retained.includes(item));
+  const row = ({ sp, idx }, section) => `<div class="app-path-entry" data-uninstall-path="${escHtml(sp.path)}"><div class="subpath-item">
+    <div class="subpath-left">${section === 'remove' ? `<input type="checkbox" aria-label="${escHtml(sp.path)}" ${sp.checked !== false ? 'checked' : ''} onchange="toggleAppSubpathCheck(${appIdx}, ${idx})" />` : section === 'protected' ? UI_ICON('lock') : `<span class="badge badge-safe">${t('保留')}</span>`}
+    <span class="badge ${sp.kind === 'cache' ? 'badge-safe' : 'badge-review'}">${sp.kind === 'app' ? t('应用') : sp.kind === 'cache' ? t('缓存') : sp.kind === 'launch' ? t('启动项') : t('个人配置')}</span>
+    <button type="button" class="path-label" title="${escHtml(sp.path)}" onclick="event.stopPropagation(); revealInFinder('${jsq(sp.path)}')">${escHtml(sp.path)}</button></div>
+    <span class="subpath-right">${escHtml(spSizeText(sp))}</span>
+    ${section === 'protected' ? `<button class="btn finder-action" onclick="revealInFinder('${jsq(sp.path)}')">${t('在访达中显示')}</button>` : ''}</div>
+    ${sp.reason || section === 'protected' ? `<div class="row-sub">${escHtml(t(sp.reason || '受保护的路径保留'))}</div>` : ''}${fullMeasureButton(sp)}</div>`;
+  const roots = new Map();
+  if (mode === 'complete') active.forEach(item => {
+    if (item.sp.collapseRoot) {
+      if (!roots.has(item.sp.collapseRoot)) roots.set(item.sp.collapseRoot, []);
+      roots.get(item.sp.collapseRoot).push(item);
+    }
+  });
+  const emitted = new Set();
+  const removeHTML = removable.map(item => {
+    const root = item.sp.collapseRoot, children = roots.get(root);
+    if (!children || !children.every(child => removable.includes(child))) return row(item, 'remove');
+    if (emitted.has(root)) return '';
+    emitted.add(root);
+    const checked = children.every(child => child.sp.checked !== false);
+    const mixed = !checked && children.some(child => child.sp.checked !== false);
+    const size = fmtPartialGb(children.reduce((sum, child) => sum + (Number(child.sp.sizeGb) || 0), 0), children.some(child => child.sp.partial));
+    return `<details data-collapse-root="${escHtml(root)}"><summary class="subpath-item"><span class="subpath-left"><input type="checkbox" ${checked ? 'checked' : ''} ${mixed ? 'data-indeterminate="true"' : ''} aria-checked="${mixed ? 'mixed' : String(checked)}" aria-label="${escHtml(root)}" onclick="event.stopPropagation()" onchange="toggleAppCollapseRoot(${appIdx}, '${jsq(root)}')" /><button type="button" class="path-label" title="${escHtml(root)}" onclick="event.stopPropagation(); revealInFinder('${jsq(root)}')">${escHtml(root)}</button><span class="badge badge-review">${t('含缓存与配置')}</span></span><span class="subpath-right">${escHtml(size)}</span></summary>${children.map(child => row(child, 'remove')).join('')}</details>`;
+  }).join('');
+  return `${removable.length ? `<section class="uninstall-path-section" data-uninstall-section="remove"><h3>${t('本次将移除（可按需微调）')}</h3>${removeHTML}</section>` : ''}
+    ${retained.length ? `<section class="uninstall-path-section" data-uninstall-section="keep"><h3>${t('当前模式保留')}</h3><div class="row-sub">${mode === 'cache_only' ? t('切换至「标准卸载」或「彻底卸载」可一并处理应用与数据。') : t('切换至「彻底卸载」可一并清理个人配置与容器。')}</div>${retained.map(item => row(item, 'keep')).join('')}</section>` : ''}
+    ${protectedPaths.length ? `<section class="uninstall-path-section" data-uninstall-section="protected"><h3>${t('需手动处理 / 受保护（不参与自动移除）')}</h3>${protectedPaths.map(item => row(item, 'protected')).join('')}</section>` : ''}`;
 }
 
 function revealCurrentApp() {
@@ -6999,25 +7088,11 @@ function renderModule() {
                 <div class="bento-cell"><div class="bento-label">${t('应用')}</div><div class="bento-val">${!selApp.appSizeGb && selApp.subpaths.some(sp => sp.kind === 'app' && sp.partial) ? t('未读取') : selApp.subpaths.some(sp => sp.kind === 'app' && sp.partial) ? t('{size}（已测）', { size: fmtDiskSizeGb(selApp.appSizeGb) }) : fmtDiskSizeGb(selApp.appSizeGb)}</div></div>
                 <div class="bento-cell"><div class="bento-label">${t('缓存 · {state}', { state: cacheSummary.state })}</div><div class="bento-val" style="color:var(--accent-amber);">${t(cacheSummary.size)}</div></div>
                 <div class="bento-cell"><div class="bento-label">${t('个人配置')}</div><div class="bento-val" style="color:var(--accent-emerald);">${configSize} (${selApp.keepPersonal ? t('保留配置') : t('清除配置')})</div></div>
-                <div class="bento-cell"><div class="bento-label">${t('选择预设')}</div><div class="bento-val" style="color:var(--accent-primary);">${mode === 'cache_only' ? t('仅清缓存') : selApp.keepPersonal ? t('标准卸载') : t('彻底卸载')}</div></div>
+                <div class="bento-cell"><div class="bento-label">${t('选择预设')}</div><div class="bento-val" style="color:var(--accent-primary);">${mode === 'cache_only' ? t('仅清缓存') : mode === 'standard' ? t('标准卸载') : t('彻底卸载')}</div></div>
               </div>
-              <div class="app-cache-note">${escHtml(t(cacheSummary.detail))}</div>
-
-              <div style="font-size:10.5px;font-weight:700;color:var(--text-secondary);">${t('选择要移除的部分：应用、缓存或个人配置')}</div>
-              <div style="display:flex;flex-direction:column;gap:5px;">
-                ${selApp.subpaths.map((sp, spIdx) => `
-                  <div class="app-path-entry"><div class="subpath-item">
-                    <div class="subpath-left">
-                      <input type="checkbox" ${selectedSubpaths(selApp, mode).includes(sp) ? 'checked' : ''} ${sp.tier === 'protected' || mode === 'cache_only' && sp.kind !== 'cache' || mode === 'standard' && sp.kind === 'config' && selApp.keepPersonal ? 'disabled' : ''} onchange="toggleAppSubpathCheck(${selAppIdx}, ${spIdx})" style="width:13px;height:13px;cursor:pointer;" />
-                      <span class="badge ${sp.kind === 'app' || sp.kind === 'launch' ? 'badge-review' : sp.kind === 'cache' ? 'badge-safe' : 'badge-protected'}" style="font-size:9px;padding:1px 5px;">
-                        ${sp.kind === 'app' ? t('应用') : sp.kind === 'cache' ? t('缓存') : sp.kind === 'launch' ? t('启动项') : t('个人配置')}
-                      </span>
-                      <span style="overflow:hidden;text-overflow:ellipsis;cursor:pointer;" onclick="revealInFinder('${jsq(sp.path)}')">${escHtml(sp.path)}</span>
-                    </div>
-                    <span class="subpath-right">${escHtml(spSizeText(sp))}</span>
-                  </div>${sp.reason ? `<div class="row-sub">${UI_ICON('lock')} ${escHtml(t(sp.reason))}</div>` : ''}${fullMeasureButton(sp)}</div>
-                `).join('')}
-              </div>
+              <div class="uninstall-summary ${mode === 'complete' && (selApp.needsAdmin || selApp.subpaths.some(sp => sp.kind === 'app' && sp.tier === 'protected')) ? 'warning' : ''}" role="status">${escHtml(appUninstallSummary(selApp, mode))}</div>
+              ${cacheSummary.state !== '已测量' ? `<div class="app-cache-note">${escHtml(t(cacheSummary.detail))}</div>` : ''}
+              ${appUninstallPathsHTML(selApp, selAppIdx, mode)}
             </div>
             <div class="panel-foot ${selApp.running ? '' : 'single'}">
               <button class="btn" onclick="revealInFinder('${jsq(selApp.appPath)}')">${t('在访达中显示')}</button>
@@ -7528,6 +7603,7 @@ function renderModule() {
       </div>
     `;
   }
+  stage.querySelectorAll('input[data-indeterminate="true"]').forEach(input => { input.indeterminate = true; });
   } catch (err) {
     console.error(err);
     const stage = document.getElementById('moduleStage');
@@ -7730,7 +7806,7 @@ window.closeConfirmSheet = function() {
 // 历史快照的展示元数据：只存「哪些实体 / 哪些原始路径」，真正的可还原性由 Go 侧 manifest 决定。
 function buildRestoreData(plan, movedEntries, movedPaths) {
   const { module, mode, panelMode } = plan;
-  const ents = (movedEntries || []).map(e => e.entity).filter(Boolean);
+  const ents = (movedEntries || []).map(e => e.restoreEntity || e.entity).filter(Boolean);
   const paths = Array.isArray(movedPaths) ? movedPaths.slice() : [];
   if (module === 'clean') return { type: 'clean', ids: ents.map(x => x.id), paths };
   if (module === 'ai_moon') return { type: 'ai_moon', ids: ents.map(x => x.id), paths };
@@ -7809,23 +7885,14 @@ function buildCleanEntries(module = STATE.module) {
         const size = selectedSizeGb(a, mode);
         entries.push({
           entity: a, label: a.name, sizeGb: size, paths: uniq,
+          restoreEntity: { ...a, subpaths: (a.subpaths || []).map(sp => ({ ...sp })) },
           regKeys: keepApp ? [a.id, a.appPath].filter(Boolean) : subs.map(sp => sp.path),
           commit: (paths = uniq) => {
-            const moved = new Set(paths.map(normalizeComparePath));
-            const movedSubs = subs.filter(sp => moved.has(normalizeComparePath(sp.path)));
-            if (moved.has(normalizeComparePath(a.appPath))) {
+            const current = STATE.appsList.find(x => x.id === a.id) || a;
+            markSubpathsMoved(current, paths);
+            if (paths.some(root => withinComparePath(a.appPath, root))) {
               STATE.appsList = STATE.appsList.filter(x => x.id !== a.id);
               STATE.selectedAppIdx = 0;
-            } else {
-              // 应用本体保留，只扣除本次真正移出的缓存或配置。
-              for (const kind of ['cache', 'config']) {
-                const key = kind + 'SizeGb';
-                const removedGb = movedSubs.filter(sp => sp.kind === kind).reduce((sum, sp) => sum + (Number(sp.sizeGb) || 0), 0);
-                a[key] = Math.max(0, (Number(a[key]) || 0) - removedGb);
-              }
-              a.leftoverSizeGb = a.cacheSizeGb + a.configSizeGb;
-              movedSubs.forEach(sp => { sp.checked = false; sp.cleaned = true; });
-              a.checked = selectedSubpaths(a, mode).length > 0;
             }
           },
           onFail: failed => markItemFailed(STATE.appsList, a, failed)

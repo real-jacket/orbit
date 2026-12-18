@@ -63,7 +63,8 @@ type trashHooks struct {
 	failed func(path string, unloaded []LaunchUnload)
 	moved  func(path, trashed string)
 	// relax frees owner-aware personal data at the move boundary; nil frees only what has no installed owner.
-	relax func(rule string) bool
+	relax    func(rule string) bool
+	validate func(path string) string
 }
 
 const launchctlTimeout = 10 * time.Second
@@ -83,16 +84,23 @@ func launchLabelOK(label string) bool {
 type uninstallApp struct {
 	path, name, bundleID string
 	helpers              []string
+	aliases, ids         []string
+	groups               []string
+	candidates, caches   []string
 }
 
 type uninstallPlan struct {
-	s       *Scanner
-	uid     string
-	apps    map[string]uninstallApp // by app path
-	agents  map[string]string       // owned user LaunchAgent plist path -> label
-	receipt UninstallReceipt
-	removed int      // app bundles that really moved
-	trashed []string // where the moved app bundles now are, to unregister once the receipt is out
+	s              *Scanner
+	uid            string
+	apps           map[string]uninstallApp // by app path
+	agents         map[string]string       // owned user LaunchAgent plist path -> label
+	paths          []string
+	metadata       *appMetadataInventory
+	sharedRemnants map[string]bool
+	collapsedRoots map[string]bool
+	receipt        UninstallReceipt
+	removed        int      // app bundles that really moved
+	trashed        []string // where the moved app bundles now are, to unregister once the receipt is out
 }
 
 // TrashUninstall is TrashPathsChecked for an uninstall: the user-level launchd
@@ -112,31 +120,43 @@ func (s *Scanner) TrashUninstall(paths []string, identities map[string]FileIdent
 // trashUninstall does the move and returns the best effort LaunchServices work to run afterwards.
 func (s *Scanner) trashUninstall(paths []string, identities map[string]FileIdentity) (TrashOutcome, UninstallReceipt, func()) {
 	plan := s.planUninstall(paths)
+	paths = s.collapseUninstallPaths(paths, identities, plan)
 	apps := make([]uninstallApp, 0, len(plan.apps))
 	for _, app := range plan.apps {
 		apps = append(apps, app)
 	}
 	// An app's own personal data may move only together with that app bundle, in this request.
-	outcome := s.trashPaths(paths, identities, &trashHooks{before: plan.before, failed: plan.failed, moved: plan.moved, relax: s.ownerRelaxFor(apps...)})
+	outcome := s.trashPaths(paths, identities, &trashHooks{before: plan.before, failed: plan.failed, moved: plan.moved, relax: s.ownerRelaxFor(apps...), validate: plan.validate})
 	return outcome, plan.finish(), plan.afterMove
 }
 
 func (s *Scanner) planUninstall(rawPaths []string) *uninstallPlan {
-	plan := &uninstallPlan{s: s, uid: strconv.Itoa(os.Getuid()), apps: map[string]uninstallApp{}, agents: map[string]string{}}
+	plan := &uninstallPlan{s: s, uid: strconv.Itoa(os.Getuid()), apps: map[string]uninstallApp{}, agents: map[string]string{}, paths: append([]string(nil), rawPaths...), sharedRemnants: map[string]bool{}}
 	var plists []string
 	userAgents := filepath.Join(s.home, "Library/LaunchAgents")
+	groupRoot := filepath.Join(s.home, "Library/Group Containers")
 	for _, raw := range rawPaths {
 		path := filepath.Clean(s.expand(raw))
 		if !filepath.IsAbs(path) {
 			continue
 		}
 		switch {
-		case isAppBundle(path):
+		case isAppBundle(path) && !withinPath(path, groupRoot):
 			if info, err := os.Lstat(path); err == nil && info.IsDir() {
 				plan.addApp(path)
 			}
 		case filepath.Dir(path) == userAgents && strings.HasSuffix(path, ".plist"):
 			plists = append(plists, path)
+		}
+	}
+	for path, app := range plan.apps {
+		plan.sharedRemnants[path] = plan.siblingInstalled(app)
+	}
+	for _, raw := range rawPaths {
+		if len(plan.apps) > 0 && withinPath(filepath.Clean(s.expand(raw)), groupRoot) {
+			index := s.appMetadataInventory(s.defaultAppDirs())
+			plan.metadata = &index
+			break
 		}
 	}
 	if len(plan.apps) == 0 || len(plists) == 0 {
@@ -166,12 +186,28 @@ func (s *Scanner) planUninstall(rawPaths []string) *uninstallPlan {
 }
 
 func (p *uninstallPlan) addApp(path string) {
-	info := readBundleInfo(path)
+	meta := readAppBundleMetadata(path)
+	info := meta.info
 	name := info.displayName
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	}
-	p.apps[path] = uninstallApp{path: path, name: name, bundleID: info.identifier, helpers: loginItemHelperIDs(path)}
+	app := uninstallApp{path: path, name: name, bundleID: info.identifier, helpers: loginItemHelperIDs(path),
+		aliases: []string{name, info.bundleName, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)), info.identifier, info.executable}, ids: meta.ids, groups: meta.groups}
+	for _, alias := range app.aliases {
+		app.candidates = append(app.candidates, p.s.appConfigCandidates(alias, app.bundleID)...)
+		app.caches = append(app.caches, p.s.appCacheCandidates(alias, app.bundleID)...)
+	}
+	for _, id := range app.ids {
+		app.candidates = append(app.candidates, p.s.appConfigCandidates(id, id)...)
+		app.caches = append(app.caches, p.s.appCacheCandidates(id, id)...)
+	}
+	for _, group := range app.groups {
+		app.candidates = append(app.candidates, filepath.Join(p.s.home, "Library/Group Containers", group))
+	}
+	app.caches = uniqueAppPaths(app.caches)
+	app.candidates = uniqueAppPaths(append(app.candidates, app.caches...))
+	p.apps[path] = app
 	// Read before the move: afterwards the bundle's link into the Caskroom is gone.
 	if token := caskToken(path); token != "" {
 		p.receipt.Casks = append(p.receipt.Casks, CaskNote{App: filepath.Base(path), Token: token, Command: "brew uninstall --cask " + token})

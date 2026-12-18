@@ -328,10 +328,12 @@ func pushPurgeRootsChanged(action, path string, roots scanner.PurgeRoots, err er
 // packages and the clean groups, then sends the whole payload to the page.
 var systemScanQueue struct {
 	sync.Mutex
-	running     bool
-	again       bool
-	lastScript  string
-	lastStarted time.Time
+	running             bool
+	again               bool
+	lastScript          string
+	lastStarted         time.Time
+	lastFinished        time.Time
+	externalScanPending bool
 }
 
 func pushCachedSystemScan(page *mygo.Page) {
@@ -352,27 +354,57 @@ func queueSystemScan() bool {
 	}
 	systemScanQueue.running = true
 	systemScanQueue.lastStarted = time.Now()
+	systemScanQueue.externalScanPending = false
 	return true
 }
 
-// requestExternalChangeScan refreshes the scan after a change made outside
-// Orbit. A scan already running, or one that just started, is left alone so
-// a burst of file events and Orbit's own post-trash rescan stay one scan.
+// Hidden file events mark the result stale; automatic refresh waits for a visible surface.
 func requestExternalChangeScan() {
-	systemScanQueue.Lock()
-	skip := systemScanQueue.running || systemScanQueue.again ||
-		!systemScanQueue.lastStarted.IsZero() && time.Since(systemScanQueue.lastStarted) < 5*time.Second
-	systemScanQueue.Unlock()
-	if !skip {
-		pushRealSystemScanNow()
+	if queueAutomaticSystemScan(appVisible(), true, time.Now()) {
+		runSystemScan()
 	}
+}
+
+func requestActivationScan() {
+	if queueAutomaticSystemScan(appVisible(), false, time.Now()) {
+		runSystemScan()
+	}
+}
+
+func queueAutomaticSystemScan(visible, changed bool, now time.Time) bool {
+	systemScanQueue.Lock()
+	defer systemScanQueue.Unlock()
+	if changed {
+		systemScanQueue.externalScanPending = true
+	}
+	if !visible || systemScanQueue.running || systemScanQueue.again {
+		return false
+	}
+	cooldown := 60 * time.Second
+	if systemScanQueue.externalScanPending {
+		cooldown = 15 * time.Second
+	}
+	last := systemScanQueue.lastStarted
+	if systemScanQueue.lastFinished.After(last) {
+		last = systemScanQueue.lastFinished
+	}
+	if !last.IsZero() && now.Sub(last) < cooldown {
+		return false
+	}
+	systemScanQueue.running = true
+	systemScanQueue.lastStarted = now
+	systemScanQueue.externalScanPending = false
+	return true
 }
 
 func nextSystemScan() bool {
 	systemScanQueue.Lock()
 	defer systemScanQueue.Unlock()
+	systemScanQueue.lastFinished = time.Now()
 	if systemScanQueue.again {
 		systemScanQueue.again = false
+		systemScanQueue.lastStarted = systemScanQueue.lastFinished
+		systemScanQueue.externalScanPending = false
 		return true
 	}
 	systemScanQueue.running = false
@@ -383,6 +415,10 @@ func pushRealSystemScanNow() {
 	if !queueSystemScan() {
 		return
 	}
+	runSystemScan()
+}
+
+func runSystemScan() {
 	go func() {
 		for {
 			evaluate("window.onNativeRealScanStarted ? window.onNativeRealScanStarted() : undefined")
