@@ -1,5 +1,21 @@
 # 更新日志
 
+## 0.3.39
+
+### 优化
+
+- **彻底卸载残留覆盖与整根原子移除**：保留实际存在的 0 B 文件与空目录残留，避免卸载后残留空壳；为被 `partitionAppConfig` 拆分的 `Containers` / `Application Support` 目录新增安全整根归并，主程序参与卸载且全选普通子项时原子移入废纸篓并支持历史整根还原（白名单、共享副本、超限或受保护树自动回退逐项移动）。
+- 补齐常见 `~/Library` 残留路径（`HTTPStorages/*.binarycookies`、`Caches/<id>.*` / `*.ShipIt`、内嵌 `PlugIns` / `LoginItems` / `XPCServices` 子 Bundle ID、`SyncedPreferences`、`Logs/<id>*`、`DiagnosticReports`、`CrashReporter`、`FileProvider`、插件目录与 `CFBundleExecutable` 别名）、纯 Go Mach-O entitlements 专属 App Group（跨应用唯一归属校验，跳过 `/System/Applications` 与 `com.apple.*`）以及系统级 `/Library` 残留只读展示；预加载公共目录快照替代重复 `ReadDir`，增强 `LaunchAgent` 完整 `ProgramArguments` 与 `AssociatedBundleIdentifiers` 匹配。
+- **彻底卸载交互分区**：右侧按当前模式动态说明移除/保留范围，重做为「本次将移除（可按需微调）」「当前模式保留」「需手动处理 / 受保护（不参与自动移除）」三分区；彻底卸载下支持整根折叠与全选 / 半选（`:indeterminate` 横线）/ 全不选三态勾选；受保护项去除禁用复选框，改用锁图标、原因与「在访达中显示」按钮，主程序需管理员权限时醒目警示。
+- **扫描低资源占用治理**：通过 `purego`（纯 Go，零 cgo）为 macOS 扫描线程启用 `QOS_CLASS_BACKGROUND` + `IOPOL_PASSIVE` 并支持嵌套去重与 panic 安全恢复；新增 `ScanPacer` 协作让出，收敛磁盘分析并发（最高 32 → 2–4）与全机扫描并发（section 池 2、`walkWorkers` 1），合并产物检查为单遍遍历且命中 `.git` / `*-keypair.json` 提前退出。
+- **后台静默扫描节制**：窗口隐藏到菜单栏时，外部 AI 会话文件变更仅置脏标记不立即触发全机扫描；窗口激活按脏标记 15 秒 / 无变更 60 秒冷却刷新，手动刷新仍立即执行。
+
+### 修复
+
+- 修复重新扫描回填应用列表后 `uninstallMode`、`keepPersonal` 与子项勾选态脱节，以及右侧说明栏在「彻底卸载」模式下仍显示「仅清缓存」文案的问题。
+- 修复 `parsePlistArraysFile` 遇 macOS 合法 XML plist 中非法 C0 控制字符（如 `NeptuneOneWallpaper.appex` 中的 `U+0003`）导致 `runningAppOwners` 全局报错、误锁其他应用数据的问题；仅在文件读取重试路径以 `U+FFFD` 替换（拒绝 `NUL`），保持 Mach-O entitlements 严格解析与 fail-closed 安全守卫不变。
+- 修复右侧缓存摘要重复拼接相同保护原因，以及 `toggleAppSubpathCheck` 缺少运行中应用守卫的问题；补齐对应中英文国际化条目及 605 项真实 WebKit UI 回归与单元测试。
+
 ## 0.3.38
 
 ### 优化
