@@ -223,7 +223,7 @@ func (b *NativeBridge) Dispatch(payload map[string]any) error {
 	case "relaunchApp":
 		relaunchApp()
 	case "menubarShowTools":
-		showFlyout()
+		showFlyout(false)
 	case "requestOptimizePlan":
 		requestID := stringOf(payload["requestId"])
 		go func() {
@@ -251,14 +251,28 @@ func (b *NativeBridge) Dispatch(payload map[string]any) error {
 	case "releaseFileCache":
 		requestID := stringOf(payload["requestId"])
 		confirmed, _ := payload["confirmed"].(bool)
-		started, err := beginFileCachePurge(requestID, confirmed)
+		started, err := beginFileCachePurgeWithForce(requestID, confirmed, payload["force"] == true, time.Now())
 		if err != nil {
-			evaluate("window.onNativeCachePurgeResult ? window.onNativeCachePurgeResult("+jsonOf(map[string]any{"requestId": requestID, "ok": false, "error": err.Error()})+") : undefined", true)
+			result := map[string]any{"requestId": requestID, "ok": false, "error": err.Error()}
+			if cooldown, ok := err.(*fileCachePurgeCooldownError); ok {
+				result["skipped"], result["reason"], result["retryAfterSec"] = true, "cooldown", cooldown.seconds
+			}
+			pushCachePurgeResult(result)
 			return nil
 		}
 		if started {
 			go executeFileCachePurge(requestID)
 		}
+	case "checkFileCachePurgeStatus":
+		requestID := stringOf(payload["requestId"])
+		go func() {
+			result := checkFileCachePurgeStatus(requestID, runPurgeCommand)
+			evaluate("window.onNativeCachePurgeStatus ? window.onNativeCachePurgeStatus("+jsonOf(result)+") : undefined", true)
+		}()
+	case "requestCachePurgeAuthStatus":
+		requestCachePurgeAuthStatus()
+	case "enablePasswordlessPurge", "disablePasswordlessPurge":
+		changePasswordlessPurge(stringOf(payload["action"]), stringOf(payload["requestId"]), payload["confirmed"] == true)
 	case "toggleCaffeinate":
 		setCaffeinate(boolOf(payload["active"]))
 	case "menubarOpenClean", "menubarOpenMemory":
@@ -345,6 +359,7 @@ end repeat
 return`
 
 type fileCachePurgeSession struct {
+	closeMu sync.Mutex
 	command *exec.Cmd
 	input   io.WriteCloser
 	replies *json.Decoder
@@ -374,6 +389,8 @@ func startFileCachePurgeSession(command *exec.Cmd) (*fileCachePurgeSession, erro
 }
 
 func (session *fileCachePurgeSession) close() []byte {
+	session.closeMu.Lock()
+	defer session.closeMu.Unlock()
 	if !session.closed {
 		session.closed = true
 		_ = session.input.Close()
@@ -421,12 +438,18 @@ func (session *fileCachePurgeSession) run(ctx context.Context) ([]byte, error, b
 
 var fileCachePurgeState struct {
 	sync.Mutex
-	requestID string
-	unknown   bool
-	session   *fileCachePurgeSession
+	requestID     string
+	unknown       bool
+	session       *fileCachePurgeSession
+	lastSuccessAt time.Time
+	cancel        context.CancelFunc
 }
 
 func beginFileCachePurge(requestID string, confirmed bool) (bool, error) {
+	return beginFileCachePurgeWithForce(requestID, confirmed, false, time.Now())
+}
+
+func beginFileCachePurgeWithForce(requestID string, confirmed, force bool, now time.Time) (bool, error) {
 	fileCachePurgeState.Lock()
 	defer fileCachePurgeState.Unlock()
 	if !confirmed || requestID == "" || len(requestID) > 128 {
@@ -440,6 +463,9 @@ func beginFileCachePurge(requestID string, confirmed bool) (bool, error) {
 	}
 	if fileCachePurgeState.unknown {
 		return false, fmt.Errorf("上次文件缓存命令状态未知，本次未重复执行；请先在活动监视器核对 purge 进程")
+	}
+	if remaining := 30*time.Second - now.Sub(fileCachePurgeState.lastSuccessAt); !force && !fileCachePurgeState.lastSuccessAt.IsZero() && remaining > 0 {
+		return false, &fileCachePurgeCooldownError{seconds: int((remaining + time.Second - 1) / time.Second)}
 	}
 	fileCachePurgeState.requestID = requestID
 	return true, nil
@@ -456,38 +482,6 @@ func fileCachePurgeOutcome(requestID string, output []byte, err error, unknown b
 		result["unknown"] = unknown || strings.Contains(string(output), "(-1712)")
 	}
 	return result
-}
-
-func executeFileCachePurge(requestID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	fileCachePurgeState.Lock()
-	session := fileCachePurgeState.session
-	fileCachePurgeState.Unlock()
-	var output []byte
-	var err error
-	var unknown bool
-	if session == nil {
-		// The same running script lets macOS reuse authorization; stdin carries only a fixed trigger, never a command or password.
-		session, err = startFileCachePurgeSession(fileCachePurgeCommand())
-	}
-	if err == nil {
-		output, err, unknown = session.run(ctx)
-	}
-	result := fileCachePurgeOutcome(requestID, output, err, unknown)
-	if result["unknown"] == true && session != nil {
-		session.close()
-	}
-	fileCachePurgeState.Lock()
-	fileCachePurgeState.requestID = ""
-	fileCachePurgeState.unknown = result["unknown"] == true
-	fileCachePurgeState.session = session
-	if session != nil && session.closed {
-		fileCachePurgeState.session = nil
-	}
-	fileCachePurgeState.Unlock()
-	evaluate("window.onNativeCachePurgeResult ? window.onNativeCachePurgeResult("+jsonOf(result)+") : undefined", true)
-	pushRealTelemetryNow()
 }
 
 // privacyPaneURLs are the System Settings deep links for the three permissions

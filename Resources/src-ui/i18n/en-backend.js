@@ -4,6 +4,13 @@
 // key and value. scripts/test-i18n-go.cjs checks every Go literal is covered here.
 (function () {
   const D = {
+    "当前用户名无法安全写入免密规则，未修改系统授权": "The current username cannot be safely written to a passwordless rule. System authorization was not changed",
+    "无法核验当前用户，未修改系统授权": "The current user could not be verified. System authorization was not changed",
+    "无法核验免密授权：{error}": "Could not verify passwordless authorization: {error}",
+    "需要明确确认和有效的请求标识，未修改免密授权": "Explicit confirmation and a valid request ID are required. Passwordless authorization was not changed",
+    "已有免密授权操作等待系统回执，未重复执行": "A passwordless authorization change is waiting for the system reply. It was not repeated",
+    "免密授权已失效，改用 macOS 管理员授权": "Passwordless authorization expired. Using macOS administrator authorization",
+    "刚刚已释放文件缓存，请等待 {seconds} 秒后再试": "File caches were just released. Wait {seconds} seconds before trying again",
     "未收到可靠的系统命令回执：{error}": "No reliable system command result was received: {error}",
     "文件缓存释放未完成": "File cache release did not complete",
     "Git 工作树": "Git worktrees",
@@ -840,6 +847,7 @@
     ["运行资料", "Runtime data"], ["会话与附件", "Sessions and attachments"], ["会话与文件历史", "Sessions and file history"],
     ["会话与配置", "Sessions and settings"], ["已安装扩展", "Installed extensions"], ["会话与快照", "Sessions and snapshots"],
     ["会话与索引", "Sessions and indexes"], ["任务与检查点", "Tasks and checkpoints"], ["模型资源", "Model files"],
+    ["工作成果与运行资料", "Work products and runtime data"],
   ]) {
     D[zh + "（仅检查）"] = en + " (inspect only)";
     D["{tool} · " + zh] = "{tool} · " + en;
@@ -864,6 +872,15 @@
   D["这是另一个卷的挂载点，不是本卷上的文件，不能移入废纸篓"] = "This is the mount point of another volume, not files on this volume; it can't be moved to the Trash";
   D["其中挂载着另一个卷（{path}），不能整体移入废纸篓；请进入后处理其余子项"] = "Another volume is mounted inside ({path}), so it can't be moved to the Trash as a whole; open it and handle the other items";
   D["这里挂载着另一个卷，其中的内容不占用本卷空间，未计入体积"] = "Another volume is mounted here; its contents don't use space on this volume and aren't counted";
+  D["更新暂存缓存"] = "Update staging cache";
+  D["{tool} · 更新暂存缓存"] = "{tool} · Update staging cache";
+  D["更新下载与安装暂存；确认工具已退出且不再需要这些更新后再选择"] = "Update downloads and installation staging; select only after the tool has quit and these updates are no longer needed";
+  D["只处理已识别的更新暂存目录，不包含启动器、会话或凭据。工具运行、文件打开或状态未知时保留；需要时可重新下载更新。"] = "Only identified update staging folders are handled, excluding launchers, sessions and credentials. Kept while the tool runs, files are open or status is unknown; updates can be downloaded again when needed.";
+  D["需要时重新下载更新"] = "Download updates again when needed";
+  D["AI 日志目录核验超过 100000 项上限，保持原状"] = "AI log directory verification exceeded 100,000 entries; left as is";
+  D["AI 日志只列出最多 200 个文件；目录读取失败或核验达到时间／条目上限，其余未计入本次清理候选"] = "At most 200 AI log files are listed. Directory reading failed or verification reached its time or entry limit; the rest are not counted as cleanup candidates";
+  D["Qoder 会话、项目资料与凭据保持原状"] = "Qoder sessions, project data and credentials are left as is";
+  D["Antigravity 项目与个人资料保持原状"] = "Antigravity projects and personal data are left as is";
   I18N.add(D);
   I18N.add({ "其中有未选中或受保护项目，或目录状态无法完整核验，保持原状": "Contains unchecked or protected items, or the directory cannot be fully verified; left in place" });
   I18N.add({ "无法完整核验其他应用的 App Group 声明，保持原状": "Other apps' App Group declarations could not be fully verified; left in place" });

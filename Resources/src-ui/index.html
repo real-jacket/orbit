@@ -87,6 +87,7 @@
 
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   input, textarea { user-select: text; -webkit-user-select: text; caret-color: var(--accent-primary); }
+  html { height: 100%; overflow: hidden; }
 
   body {
     font-family: var(--font-sans);
@@ -108,16 +109,18 @@
   body.menubar-mode .app-shell {
     display: none !important;
   }
+  body.menubar-mode { height: 100%; overflow: hidden; }
   .menubar-tray-shell {
     display: none;
     width: 100%;
-    height: 100dvh;
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
     background: var(--bg-sidebar);
     padding: 12px;
     flex-direction: column;
     gap: 8px;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden;
   }
   body.menubar-mode .menubar-tray-shell {
     display: flex !important;
@@ -1340,7 +1343,7 @@
   .tray-capacity { display: grid; gap: 5px; margin-top: auto; }
   .tray-capacity-track { display: flex; width: 100%; height: 6px; overflow: hidden; border-radius: 99px; background: var(--bg-input); }
   .tray-capacity-track > span { height: 100%; flex: none; }
-  .tray-capacity-caption { display: flex; justify-content: space-between; gap: 4px; color: var(--text-secondary); font-size: 9.5px; line-height: 1.2; }
+  .tray-capacity-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; color: var(--text-secondary); font-size: 9.5px; line-height: 1.2; }
   .tray-memory-legend { display: inline-flex; align-items: center; gap: 3px; }
   .tray-memory-legend i { width: 5px; height: 5px; border-radius: 1.5px; flex: none; }
   .tray-metric-sub { font-size: 10px; line-height: 1.3; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1362,7 +1365,7 @@
     display: flex; flex-direction: column;
     border: 1px solid var(--border-subtle); border-radius: 11px;
     background: var(--bg-card); box-shadow: var(--highlight-top);
-    padding: 4px 7px; flex: 1; min-height: 104px;
+    padding: 4px 7px; flex: 1 1 0; min-height: 0; overflow: hidden;
   }
   .tray-proc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 1px 4px 3px; font-size: 11px; font-weight: 600; color: var(--text-secondary); flex: none; }
   .tray-proc-head .tray-text-button { min-height: 24px; padding: 2px 6px; color: var(--accent-primary); font-weight: 600; }
@@ -1376,7 +1379,7 @@
   .tray-proc[aria-pressed="true"] { background: var(--accent-soft); }
   .tray-proc-name small { display: block; font: 10px/1.45 var(--font-mono); color: var(--text-secondary); }
   .tray-proc-view { display: contents; }
-  .tray-scroll-list { overflow-y: auto; min-height: 76px; flex: 1; overscroll-behavior: contain; }
+  .tray-scroll-list { overflow-y: auto; min-height: 0; flex: 1 1 0; overscroll-behavior: contain; }
   .tray-proc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
   .tray-proc-toolbar .tray-text-button { flex: none; }
   .tray-proc-columns { display: flex; align-items: center; gap: 8px; padding: 0 6px; color: var(--text-secondary); font-size: 10.5px; flex: none; }
@@ -1406,6 +1409,10 @@
     transition: background-color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
   .tray-tool .ui-ico { width: 14px; height: 14px; color: var(--text-secondary); flex: none; }
+  .tray-tool-group { display: flex; min-width: 0; }
+  .tray-tool-group > .tray-tool:first-child { flex: 1 1 0; min-width: 0; border-radius: 10px 0 0 10px; }
+  .tray-tool-group > .tray-memory-settings { flex: none; width: 26px; padding-inline: 4px; margin-left: -1px; justify-content: center; border-radius: 0 10px 10px 0; }
+  .tray-tool-group .tray-awake-label small { white-space: normal; overflow: visible; line-height: 1.25; }
   .tray-tool.tray-quick {
     flex: none; justify-content: center; text-align: center; min-height: 34px; border-radius: 9px;
     background: var(--accent-primary); color: var(--accent-ink); border-color: transparent;
@@ -1429,6 +1436,26 @@
   .tray-metric:focus-visible, .tray-proc:focus-visible, .tray-tool:focus-visible, .tray-text-button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
   .tray-tool:disabled { opacity: 0.6; cursor: wait; }
   .tray-quit:hover { color: var(--accent-rose); background: rgba(238, 130, 144, 0.10); }
+  @media (max-height: 620px) {
+    .menubar-tray-shell { padding: 9px 10px; gap: 6px; }
+    .tray-metrics { gap: 6px; }
+    .tray-metric { min-height: 82px; padding: 7px 9px; gap: 2px; }
+    .tray-chart-plot { height: 22px; }
+    .tray-metric-value { min-height: 20px; }
+    .tray-metric-value > b, .tray-metric[data-tray-metric="memory"] .tray-metric-value > b { font-size: 17px; }
+    .tray-battery { padding: 3px 8px; gap: 6px; }
+    .tray-battery small { font-size: 10px; }
+    .tray-tool { min-height: 34px; padding: 4px 8px; }
+  }
+  @media (max-height: 480px) {
+    .menubar-tray-shell { overflow-y: auto; }
+    .tray-processes { flex-basis: 76px; }
+  }
+  @media (max-width: 380px) {
+    .tray-proc-meta { grid-template-columns: 48px 56px; gap: 4px; }
+    .tray-footer { flex-wrap: wrap; gap: 4px; }
+    .tray-footer .tray-text-button { padding-inline: 4px; }
+  }
   .runtime-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 9px; background: var(--bg-surface); flex: none; }
   .runtime-banner[hidden] { display: none; }
   .runtime-banner span { min-width: 0; color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; }
@@ -1493,8 +1520,10 @@
   }
   .clean-exclusions p { margin-top: 8px; font-size: 11.5px; line-height: 1.6; color: var(--text-secondary); }
   .clean-exclusions .permission-group-path b, .clean-exclusions .permission-group-path small { white-space: normal; overflow-wrap: anywhere; }
-  .ai-tool-filter { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
-  .ai-tool-filter select {
+  .ai-filter-controls { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+  .ai-tool-filter, .ai-session-retention { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); }
+  .ai-retention-note { font-size: 11px; line-height: 1.6; color: var(--text-secondary); }
+  .ai-tool-filter select, .ai-session-retention select {
     -webkit-appearance: none; appearance: none;
     min-width: 0; max-width: 220px; height: 30px; padding: 0 28px 0 10px;
     background-color: var(--bg-input);
@@ -1504,8 +1533,8 @@
     font: inherit; cursor: pointer;
     transition: border-color var(--dur-1) var(--ease), background-color var(--dur-1) var(--ease);
   }
-  .ai-tool-filter select:hover { border-color: var(--border-strong); background-color: var(--bg-card); }
-  html[data-theme="light"] .ai-tool-filter select {
+  .ai-tool-filter select:hover, .ai-session-retention select:hover { border-color: var(--border-strong); background-color: var(--bg-card); }
+  html[data-theme="light"] .ai-tool-filter select, html[data-theme="light"] .ai-session-retention select {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2357534e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
   .ai-worktree-project > summary, .ai-worktree-artifacts > summary { list-style: none; }
@@ -1517,8 +1546,10 @@
   .ai-inspector-artifacts .list-row { padding: 8px 0; }
   .runtime-panel-footer { display: flex; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border-subtle); flex: none; }
   .memory-panel { width: 560px; }
-  .memory-overview { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-  .memory-overview > b { font: 700 22px var(--font-mono); }
+  .memory-overview { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .memory-overview-main { display: grid; gap: 4px; min-width: 0; }
+  .memory-overview-main > small { color: var(--text-secondary); font-size: 12px; }
+  .memory-overview-main > b { font: 700 22px var(--font-mono); }
   .memory-overview > span { font-size: 12px; }
   .memory-panel .tray-capacity-track { height: 12px; }
   .memory-panel .tray-capacity-caption { font-size: 11px; }
@@ -1659,7 +1690,7 @@
   .permission-group-path small { font-size: 10px; color: var(--text-muted); }
   .permission-group-path:hover b { color: var(--accent-primary); }
   .permission-group-path:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
-  .tier-summary { gap: 6px 16px; font-size: 12px; padding: 0 2px; }
+  .tier-summary { flex: none; gap: 6px 16px; font-size: 12px; padding: 0 2px; }
   .tier-chip { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
   .tier-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--tier-color); flex-shrink: 0; }
   .tier-chip .ui-ico { width: 11px; height: 11px; }
@@ -2183,12 +2214,20 @@
 </div>
 <div class="modal-backdrop" id="memoryModal" onclick="if(event.target===this)closeMemoryMaintenance()">
   <div class="modal-sheet memory-panel" aria-labelledby="memoryModalTitle">
-    <div class="panel-header"><strong id="memoryModalTitle" data-i18n>内存管理</strong><span class="runtime-status" data-i18n>系统文件缓存</span></div>
-    <div class="runtime-content" id="memoryMaintenanceBody"></div>
+    <div class="panel-header"><strong id="memoryModalTitle" data-i18n>内存管理</strong><span class="runtime-status" data-i18n>内存概览与文件缓存</span></div>
+    <div class="runtime-content" id="memoryMaintenanceBody">
+      <div id="memoryMaintenanceStats"></div>
+      <div class="runtime-section">
+        <strong data-i18n>免密授权（可选）</strong>
+        <p data-i18n>仅授权当前用户免密执行 /usr/sbin/purge，不读取或保存密码，可随时一键撤销。开启与撤销均由 macOS 请求管理员确认。</p>
+        <p id="memoryAuthStatus" class="runtime-status"></p>
+        <button class="btn" id="memoryAuthBtn" onclick="toggleCachePurgeAuth()" data-i18n>开启免密授权</button>
+      </div>
+    </div>
     <div class="runtime-content"><p id="memoryMaintenanceStatus" class="runtime-status" role="status" aria-live="polite"></p></div>
     <div class="memory-panel-footer">
       <button class="btn" onclick="closeMemoryMaintenance();if(document.body.classList.contains('menubar-mode'))setTrayView('processes');else switchModule('status');sortProcessesBy('memory_mb');" data-i18n>查看内存进程</button>
-      <div><button class="btn" id="memoryCloseBtn" data-autofocus onclick="closeMemoryMaintenance()" data-i18n>取消</button><button class="btn btn-primary" id="memoryReleaseBtn" onclick="releaseFileCache()" data-i18n>释放文件缓存</button></div>
+      <div><button class="btn" id="memoryCloseBtn" data-autofocus onclick="closeMemoryMaintenance()" data-i18n>取消</button><button class="btn btn-primary" id="memoryReleaseBtn" onclick="releaseFileCache(true)" data-i18n>立即释放（需输入密码）</button></div>
     </div>
   </div>
 </div>
@@ -2617,7 +2656,8 @@ const DEFAULT_STATE = {
   memUsedGb: null,
   memTotalGb: null,
   memory: null,
-  memoryMaintenance: { requestId: '', pending: false, unknown: false, status: '' },
+  memoryMaintenance: { requestId: '', pending: false, unknown: false, checking: false, checkRequestId: '', status: '', statusArgs: null },
+  cachePurgeAuth: { ready: false, passwordless: false, ruleManaged: false, username: '', error: '', requestId: '', pending: false },
   // 只保留有真实数据源的采样序列：CPU 占用来自 telemetry.cpu，内存/磁盘使用率由真实值换算。
   // 温度/GPU/磁盘 I/O/网络/风扇由 Go internal/telemetry + internal/smc 采样后写入 STATE.hw（不持久化）；缺失时显示「本机不提供」。
   cpuSeries: [],
@@ -2635,6 +2675,7 @@ const DEFAULT_STATE = {
   scanReadWarnings: [],
   aiMoonBands: [],
   aiToolFilter: 'all',
+  aiSessionRetentionDays: 90,
   aiExcludedRoots: [],
   aiExcludedOpen: false,
   aiProjectsOpen: [],
@@ -2729,11 +2770,13 @@ try {
 STATE.healthScore = null;
 STATE.freeDiskGb = null; STATE.totalDiskGb = null; STATE.memUsedGb = null; STATE.memTotalGb = null;
 STATE.memory = null; STATE.memoryMaintenance = { ...DEFAULT_STATE.memoryMaintenance };
+STATE.cachePurgeAuth = { ...DEFAULT_STATE.cachePurgeAuth };
 STATE.runtimeStatus = null; STATE.runtimeRequestId = ''; STATE.runtimeView = 'status';
 STATE.runtimeRelaunch = ''; STATE.runtimeSettingsOpened = false; STATE.runtimeReturned = false;
 STATE.scanReadWarnings = [];
 STATE.cleanExcludedRoots = []; STATE.cleanExcludedOpen = false;
 STATE.aiToolFilter = 'all'; STATE.aiExcludedRoots = []; STATE.aiExcludedOpen = false;
+STATE.aiSessionRetentionDays = [14, 30, 90].includes(STATE.aiSessionRetentionDays) ? STATE.aiSessionRetentionDays : 90;
 STATE.aiProjectsOpen = [];
 STATE.historyTab = 'restore';
 STATE.historyFilter = 'all';
@@ -3590,6 +3633,7 @@ window.onNativeAnalyzeError = function(res) {
 // Called by Native Swift Backend (`MoleStudioHost.swift`) with 100% REAL macOS disk, app, cache, and large-file scan results!
 window.onNativeRealScanComplete = function(payload) {
   if (!payload) return;
+  if ([14, 30, 90].includes(payload.aiSessionRetentionDays)) STATE.aiSessionRetentionDays = payload.aiSessionRetentionDays;
   STATE.scanReadWarnings = Array.isArray(payload.readWarnings) ? payload.readWarnings.filter(item => item && typeof item.path === 'string' && item.path.trim()) : [];
   STATE.cleanExcludedRoots = Array.isArray(payload.cleanExcludedRoots) ? payload.cleanExcludedRoots.filter(item => item && typeof item.path === 'string' && item.path.trim()).map(item => ({ path: item.path, name: typeof item.name === 'string' ? item.name : '', reason: typeof item.reason === 'string' ? item.reason : '受保护的扫描目录' })) : [];
   STATE.aiExcludedRoots = Array.isArray(payload.aiExcludedRoots) ? payload.aiExcludedRoots.filter(item => item && typeof item.path === 'string' && item.path.trim()).map(item => ({ path: item.path, tool: typeof item.tool === 'string' ? item.tool : '', reason: typeof item.reason === 'string' ? item.reason : '受保护的扫描目录' })) : [];
@@ -3806,12 +3850,15 @@ function buildMenuBarTrayHTML() {
     </div>
     `}
     <div class="tray-actions">
-      <button class="tray-tool" data-tray-key="memory-tools" onclick="releaseFileCache()" aria-busy="${memoryOperation.pending}" ${memoryOperation.pending || memoryOperation.unknown || !window.isNativeMacApp ? 'disabled' : ''} title="${t('释放系统文件缓存；首次或授权过期时需要管理员授权，重新读取文件可能暂时变慢。')}"><span class="tray-awake-label">${UI_ICON('memory')}<span>${memoryOperation.pending ? t('正在优化…') : memoryOperation.unknown ? t('执行状态未知') : t('优化内存')}<small>${t('文件缓存 · 按需授权')}</small></span></span></button>
+      <div class="tray-tool-group">
+      <button class="tray-tool" data-tray-key="memory-tools" onclick="optimizeMemory()" aria-busy="${memoryOperation.pending || memoryOperation.checking}" ${memoryOperation.checking || (memoryOperation.pending && !memoryOperation.unknown) || STATE.cachePurgeAuth.pending || !window.isNativeMacApp ? 'disabled' : ''} title="${t('释放系统文件缓存；首次或授权过期时需要管理员授权，重新读取文件可能暂时变慢。')}"><span class="tray-awake-label">${UI_ICON('memory')}<span>${memoryOperation.checking ? t('正在核对…') : memoryOperation.unknown ? t('重新核对状态') : memoryOperation.pending ? t('正在优化…') : t('优化内存')}<small>${cachePurgeSubtitle()}</small></span></span></button>
+      <button class="tray-tool tray-memory-settings" data-tray-key="memory-settings" onclick="openMemoryMaintenance()" aria-label="${t('内存管理')}" title="${t('内存管理')}">${UI_ICON('info')}</button>
+      </div>
       <button class="tray-tool tray-awake" data-tray-key="caffeinate" role="switch" aria-checked="${STATE.caffeinateActive}" aria-busy="${pending}" ${pending ? 'disabled' : ''} onclick="toggleCaffeinateState()">
         <span class="tray-awake-label">${UI_ICON('plug')}<span>${sleepLabel}<small>${STATE.caffeinateActive ? t('已开启 · 最长 2 小时') : t('最长保持 2 小时')}</small></span></span><span class="tray-switch" aria-hidden="true"><i></i></span>
       </button>
     </div>
-    ${memoryOperation.status ? `<p class="tray-list-note tray-memory-status" data-tray-key="memory-status" role="status">${escHtml(t(memoryOperation.status))}</p>` : ''}
+    ${memoryOperation.status ? `<p class="tray-list-note tray-memory-status" data-tray-key="memory-status" role="status">${escHtml(t(memoryOperation.status, memoryOperation.statusArgs))}</p>` : ''}
     <button class="tray-tool tray-quick" data-tray-key="clean-open" onclick="openQuickClean()">${UI_ICON('disk')} ${t('清理缓存')}</button>
     <div class="tray-footer"><button class="tray-text-button" data-tray-key="main" onclick="sendNativeBridge({action:'menubarShowMain'})">${t('打开主窗口')}</button><button class="tray-text-button" data-tray-key="doctor" onclick="openDoctorModal(false)">${t('系统体检')}</button><button class="tray-text-button tray-quit" data-tray-key="quit" title="${t('彻底退出 orbit；关闭主窗口或从 Dock 退出会继续在菜单栏运行')}" onclick="sendNativeBridge({action:'menubarQuit'})">${t('退出 orbit')}</button></div>
   `;
@@ -3889,35 +3936,120 @@ function openQuickClean() {
   switchModule('clean');
 }
 
+function cachePurgeSubtitle() {
+  const auth = STATE.cachePurgeAuth, cache = STATE.memory?.cacheGb;
+  const status = !auth.ready ? t('核验授权中') : !auth.passwordless ? t('需授权') : hasNum(cache) && cache < 0.5 && powerInfo().memPressure === 'normal' ? t('无需释放') : t('已免密');
+  return hasNum(cache) ? t('缓存 {cache} GiB · {status}', { cache: fmtNum(cache, 1), status }) : t('缓存未知 · {status}', { status });
+}
+
+function optimizeMemory() {
+  const operation = STATE.memoryMaintenance, auth = STATE.cachePurgeAuth;
+  if (!window.isNativeMacApp || operation.checking || auth.pending) return;
+  if (operation.unknown) { checkCachePurgeStatus(); return; }
+  if (operation.pending) return;
+  const cache = STATE.memory?.cacheGb;
+  if (!auth.ready || !auth.passwordless || !hasNum(cache)) { openMemoryMaintenance(); return; }
+  if (cache < 0.5) {
+    operation.status = powerInfo().memPressure === 'normal' ? '当前可释放文件缓存仅 {cache} GiB 且内存压力正常，无需释放。' : '当前压力主要来自活跃应用而非文件缓存，建议查看高内存进程。';
+    operation.statusArgs = { cache: fmtNum(cache, 1) };
+    showToast(t(operation.status, operation.statusArgs));
+    renderMemoryMaintenance();renderMenuBarTrayContent();
+    return;
+  }
+  releaseFileCache();
+}
+
+function checkCachePurgeStatus() {
+  const operation = STATE.memoryMaintenance;
+  if (!window.isNativeMacApp || operation.checking) return;
+  operation.checking = true;
+  operation.checkRequestId = `cache-status-${Date.now()}-${++bridgeRequestSeq}`;
+  const requestId = operation.checkRequestId;
+  clearTimeout(window._cachePurgeStatusTimer);
+  window._cachePurgeStatusTimer = setTimeout(() => {
+    if (!operation.checking || operation.checkRequestId !== requestId) return;
+    operation.checking = false;operation.status = '核对回执未返回，请稍后重试。';operation.statusArgs = null;
+    renderMemoryMaintenance();renderMenuBarTrayContent();
+  }, 5000);
+  renderMemoryMaintenance();renderMenuBarTrayContent();
+  sendNativeBridge({ action: 'checkFileCachePurgeStatus', requestId: operation.checkRequestId });
+}
+
+window.onNativeCachePurgeStatus = function(result) {
+  const operation = STATE.memoryMaintenance;
+  if (!result || !operation.checking || result.requestId !== operation.checkRequestId) return;
+  clearTimeout(window._cachePurgeStatusTimer);
+  operation.checking = false;operation.statusArgs = null;
+  if (result.ok === true && !result.running && !result.pending && !result.unknown) {
+    clearTimeout(window._memoryMaintenanceTimer);
+    operation.pending = operation.unknown = false;operation.requestId = '';
+    operation.status = '已核对：purge 未在运行，可重新释放文件缓存。';
+  } else {
+    operation.status = result.ok === true ? '文件缓存请求仍在等待或运行，请稍后重新核对。' : '无法核对文件缓存状态：' + (result.error || '系统未提供失败详情');
+  }
+  renderMemoryMaintenance();renderMenuBarTrayContent();
+};
+
+function toggleCachePurgeAuth() {
+  const auth = STATE.cachePurgeAuth, operation = STATE.memoryMaintenance;
+  if (!window.isNativeMacApp || !auth.ready || auth.pending || operation.pending || operation.unknown || operation.checking) return;
+  const action = auth.ruleManaged || auth.passwordless ? 'disablePasswordlessPurge' : 'enablePasswordlessPurge';
+  auth.pending = true;auth.requestId = `cache-auth-${Date.now()}-${++bridgeRequestSeq}`;
+  renderMemoryMaintenance();renderMenuBarTrayContent();
+  sendNativeBridge({ action, requestId: auth.requestId, confirmed: true });
+}
+
+window.onNativeCachePurgeAuthStatus = function(result) {
+  if (!result) return;
+  const auth = STATE.cachePurgeAuth, operation = STATE.memoryMaintenance;
+  if (result.pending === true && result.action) {
+    auth.pending = true;auth.requestId = result.requestId;
+  } else {
+    if (!result.action || result.username) Object.assign(auth, { ready: true, passwordless: result.passwordless === true, ruleManaged: result.ruleManaged === true, username: result.username || '' });
+    auth.error = !result.action || result.ok === true ? result.error || '' : '';
+    if (result.action && result.requestId === auth.requestId) {
+      auth.pending = false;operation.statusArgs = null;
+      operation.status = result.cancelled === true ? '已取消免密授权操作。' : result.ok !== true ? '免密授权操作未完成：' + (result.error || '系统未提供失败详情') : result.action === 'enablePasswordlessPurge' ? (auth.passwordless ? '已开启免密授权，仅限 /usr/sbin/purge。' : '规则已安装，但当前无法免密执行；请重新核验授权。') : (auth.passwordless ? 'orbit 的免密规则已撤销，系统其他规则仍允许免密执行。' : '已撤销 orbit 的免密授权。');
+    }
+  }
+  renderMemoryMaintenance();renderMenuBarTrayContent();
+};
+
 function openMemoryMaintenance() {
   renderMemoryMaintenance();
   document.getElementById('memoryModal').classList.add('open');
+  if (window.isNativeMacApp) sendNativeBridge({ action: 'requestCachePurgeAuthStatus' });
 }
 
 function closeMemoryMaintenance() { document.getElementById('memoryModal').classList.remove('open'); }
 
 function renderMemoryMaintenance() {
-  const pressure = pressureInfo(), memory = STATE.memory, operation = STATE.memoryMaintenance;
+  const pressure = pressureInfo(), memory = STATE.memory, operation = STATE.memoryMaintenance, auth = STATE.cachePurgeAuth;
   const used = hasNum(STATE.memUsedGb) ? fmtNum(STATE.memUsedGb, 1) + ' GiB' : t('用量未知');
   const parts = memory ? t('应用 {app} · 固定 {wired} · 压缩 {compressed} GiB', { app: fmtNum(memory.appGb, 1), wired: fmtNum(memory.wiredGb, 1), compressed: fmtNum(memory.compressedGb, 1) }) : t('本机未提供内存分项');
-  document.getElementById('memoryMaintenanceBody').innerHTML = `<div class="memory-overview"><b>${used}</b><span style="color:${pressure[1]};">${t(pressure[0])}</span></div>${memoryCapacityGraph()}
+  document.getElementById('memoryMaintenanceStats').innerHTML = `<div class="memory-overview"><div class="memory-overview-main"><small>${t('已用内存')}</small><b>${used}</b></div><span style="color:${pressure[1]};">${t(pressure[0])}</span></div>${memoryCapacityGraph()}
     <div class="runtime-section"><p>${parts}</p><p>${memory ? t('文件缓存 {cache} GiB；', { cache: fmtNum(memory.cacheGb, 1) }) : ''}${t('缓存可被 macOS 自动回收。占用高不代表内存压力高。')}</p></div>
     <div class="runtime-section memory-warning"><strong>${t('释放系统文件缓存（可选）')}</strong><p>${t('执行 /usr/sbin/purge，只释放磁盘文件缓存，不会清空应用分配的内存，不会关闭进程，也不会删除个人文件。')}</p><p>${t('首次或授权过期时需要 macOS 管理员授权，弹窗可能显示 osascript；同一会话复用系统授权，应用不读取或保存密码。缓存随后会按需重建，应用重新读取文件时可能暂时变慢；压力正常时通常无需操作。')}</p></div>`;
   const status = document.getElementById('memoryMaintenanceStatus');
-  const message = operation.status ? t(operation.status) : (window.isNativeMacApp ? t('确认前不会执行。授权弹窗由 macOS 提供，可直接取消。') : t('请在原生 macOS 应用内执行；网页预览不会运行系统命令。'));
+  const message = operation.status ? t(operation.status, operation.statusArgs) : (window.isNativeMacApp ? t('确认前不会执行。授权弹窗由 macOS 提供，可直接取消。') : t('请在原生 macOS 应用内执行；网页预览不会运行系统命令。'));
   if (status.textContent !== message) status.textContent = message;
-  document.getElementById('memoryReleaseBtn').disabled = operation.pending || operation.unknown || !window.isNativeMacApp;
-  document.getElementById('memoryReleaseBtn').textContent = operation.pending ? t('等待系统回执…') : operation.unknown ? t('执行状态未知') : t('释放文件缓存');
+  document.getElementById('memoryReleaseBtn').disabled = operation.pending || operation.unknown || operation.checking || auth.pending || !window.isNativeMacApp;
+  document.getElementById('memoryReleaseBtn').textContent = operation.pending ? t('等待系统回执…') : operation.unknown ? t('执行状态未知') : auth.passwordless ? t('立即释放（免密）') : t('立即释放（需输入密码）');
+  document.getElementById('memoryAuthStatus').textContent = !auth.ready ? t('正在核验免密授权…') : auth.passwordless ? t('已开启免密 · 当前用户 {username}', { username: auth.username || t('未知') }) : t('未开启免密 · 当前用户 {username}', { username: auth.username || t('未知') });
+  if (!auth.pending && auth.error) document.getElementById('memoryAuthStatus').textContent += ' · ' + t('免密核验未完成：{error}', { error: t(auth.error) });
+  document.getElementById('memoryAuthBtn').textContent = auth.pending ? t('等待 macOS 授权…') : auth.ruleManaged || auth.passwordless ? t('撤销免密授权') : t('开启免密授权');
+  document.getElementById('memoryAuthBtn').disabled = !window.isNativeMacApp || !auth.ready || auth.pending || operation.pending || operation.unknown || operation.checking;
   document.getElementById('memoryCloseBtn').textContent = operation.pending || operation.status ? t('关闭') : t('取消');
-  document.getElementById('memoryModal').setAttribute('aria-busy', operation.pending ? 'true' : 'false');
+  document.getElementById('memoryModal').setAttribute('aria-busy', operation.pending || operation.checking || auth.pending ? 'true' : 'false');
 }
 
-function releaseFileCache() {
+function releaseFileCache(force = false) {
   const operation = STATE.memoryMaintenance;
-  if (operation.pending || operation.unknown || !window.isNativeMacApp) return;
+  if (operation.pending || operation.unknown || operation.checking || STATE.cachePurgeAuth.pending || !window.isNativeMacApp) return;
   operation.requestId = `file-cache-${Date.now()}-${++bridgeRequestSeq}`;
   operation.pending = true;
-  operation.status = '等待 macOS 授权及命令回执…';
+  operation.status = STATE.cachePurgeAuth.passwordless ? '正在静默释放文件缓存…' : '等待 macOS 授权及命令回执…';
+  operation.statusArgs = null;
   const requestId = operation.requestId;
   clearTimeout(window._memoryMaintenanceTimer);
   window._memoryMaintenanceTimer = setTimeout(() => {
@@ -3929,7 +4061,7 @@ function releaseFileCache() {
   }, 100000);
   renderMemoryMaintenance();
   renderMenuBarTrayContent();
-  sendNativeBridge({ action: 'releaseFileCache', requestId, confirmed: true });
+  sendNativeBridge({ action: 'releaseFileCache', requestId, confirmed: true, force: force === true });
 }
 
 window.onNativeCachePurgeResult = function(result) {
@@ -3938,10 +4070,18 @@ window.onNativeCachePurgeResult = function(result) {
   clearTimeout(window._memoryMaintenanceTimer);
   operation.pending = false;
   operation.unknown = result.unknown === true;
+  operation.statusArgs = null;
   operation.status = operation.unknown ? '执行状态未知；命令可能仍在运行，本次不再重复释放。请在活动监视器核对 purge 进程。'
     : result.cancelled === true ? '已取消管理员授权，未执行文件缓存释放。'
     : result.ok === true ? '文件缓存释放命令已完成。'
     : '文件缓存释放未完成：' + (result.error || '系统未提供失败详情');
+  if (result.skipped === true && result.reason === 'cooldown') {
+    operation.status = '刚刚已释放文件缓存，请等待 {seconds} 秒后再试';
+    operation.statusArgs = { seconds: result.retryAfterSec };
+  } else if (result.ok === true && [result.freedCacheGb, result.beforeCacheGb, result.afterCacheGb].every(hasNum)) {
+    operation.status = result.freedCacheGb >= 0.05 ? '已释放约 {freed} GiB 文件缓存（{before} → {after} GiB）。' : '文件缓存已刷新（当前 {after} GiB，变化不足 0.1 GiB）。';
+    operation.statusArgs = { freed: fmtNum(result.freedCacheGb, 1), before: fmtNum(result.beforeCacheGb, 1), after: fmtNum(result.afterCacheGb, 1) };
+  }
   renderMemoryMaintenance();
   renderMenuBarTrayContent();
 };
@@ -4993,6 +5133,14 @@ function setAIFilter(f) {
   renderModule();
 }
 function setAIToolFilter(tool) { STATE.aiToolFilter = tool; renderModule(); }
+function setAISessionRetention(value) {
+  const days = Number(value);
+  if (![14, 30, 90].includes(days)) return;
+  STATE.aiSessionRetentionDays = days;
+  sendNativeBridge({ action: 'setAISessionRetention', days });
+  renderModule();
+  showToast(t('正在按 {days} 天会话保留期重新扫描…', {days}));
+}
 function matchesAITool(item) { return STATE.aiToolFilter === 'all' || (item.tool || '其他已识别资源') === STATE.aiToolFilter; }
 function clearAIFilters() {
   STATE.aiToolFilter = 'all'; STATE.aiFilter = 'all';
@@ -6766,7 +6914,11 @@ function renderModule() {
       ${tierSummaryHTML(scopedBands, 'ai_moon')}
       ${STATE.scanCompleted ? `<div class="facts-bar clean-scan-coverage ai-scan-coverage" aria-label="${t('当前工具与关键词范围的测量情况')}"><span data-ai-tools>${t('已识别 {n} 个工具／资源类', {n: tools.length})}</span><span data-ai-scope>${STATE.aiToolFilter === 'all' && !q ? t('全部结果') : t('当前筛选')}</span><span data-ai-measured>${t('已测量 {size}', {size: fmtDiskSizeGb(measuredGb)})}${scopedBands.some(band => band.partial) ? t('（含不完整下限）') : ''}</span><span data-ai-reviewable>${t('可审查 {size}', {size: fmtDiskSizeGb(reviewableGb)})}</span><span data-ai-retained>${t('保留（已测）{size}', {size: fmtDiskSizeGb(Math.max(0, measuredGb - reviewableGb))})}</span></div>` : ''}
       ${STATE.scanCompleted && scopedExclusions.length ? `<details class="runtime-evidence clean-exclusions ai-exclusions" ${STATE.aiExcludedOpen ? 'open' : ''} ontoggle="if(this.isConnected)STATE.aiExcludedOpen=this.open"><summary tabindex="0">${t('{n} 个已识别 AI 缓存目录被保护排除 · 体积未测量', {n: scopedExclusions.length})}</summary><p>${t('已识别缓存仍须遵守白名单；不会为了增加清理容量而解除保护。这里只核对默认路径，未列出不代表工具没有数据。')}</p><div class="permission-group-list">${scopedExclusions.map(item => `<div class="permission-group-row"><button class="permission-group-path" onclick="revealInFinder('${jsq(item.path)}')" aria-label="${t('在访达中显示 {path}', {path: escHtml(item.path)})}">${UI_ICON('lock')}<span><b>${escHtml(t(item.tool))} · ${escHtml(displayPath(item.path))}</b><small>${escHtml(t(item.reason))}</small></span></button><span class="row-sub">${t('未测量')}</span></div>`).join('')}</div><div class="permission-recovery-actions"><button class="btn" onclick="switchModule('history')">${t('查看白名单')}</button></div></details>` : ''}
-      <label class="ai-tool-filter">${t('工具')} <select tabindex="0" aria-label="${t('筛选已识别 AI 工具')}" onchange="setAIToolFilter(this.value)"><option value="all">${t('全部已识别工具')}</option>${tools.map(tool => `<option value="${escHtml(tool)}" ${STATE.aiToolFilter === tool ? 'selected' : ''}>${escHtml(t(tool))}${uninstalledTools.has(tool) ? ' · ' + t('已卸载') : ''}</option>`).join('')}</select></label>
+      <div class="ai-filter-controls">
+        <label class="ai-tool-filter">${t('工具')} <select tabindex="0" aria-label="${t('筛选已识别 AI 工具')}" onchange="setAIToolFilter(this.value)"><option value="all">${t('全部已识别工具')}</option>${tools.map(tool => `<option value="${escHtml(tool)}" ${STATE.aiToolFilter === tool ? 'selected' : ''}>${escHtml(t(tool))}${uninstalledTools.has(tool) ? ' · ' + t('已卸载') : ''}</option>`).join('')}</select></label>
+        <label class="ai-session-retention">${t('会话保留期')} <select tabindex="0" aria-label="${t('AI 会话保留期')}" aria-describedby="aiRetentionNote" onchange="setAISessionRetention(this.value)">${[14, 30, 90].map(days => `<option value="${days}" ${STATE.aiSessionRetentionDays === days ? 'selected' : ''}>${t('{days} 天', {days})}</option>`).join('')}</select></label>
+      </div>
+      <p id="aiRetentionNote" class="ai-retention-note">${t('仅影响过期会话；每个项目仍保留最新 5 个，移入废纸篓可还原。')}</p>
       ${hiddenSelection.length ? `<div class="permission-recovery-actions ai-selection-notice" role="status"><span style="font-size:11.5px;color:var(--accent-amber);">${t('当前筛选外仍有 {n} 个已选路径 · {size}；预览包含全部已选。', {n: hiddenSelection.length, size: fmtDiskSizeGb(hiddenSelection.reduce((sum, path) => sum + (Number(path.sizeGb) || 0), 0))})}</span><button class="btn" onclick="clearAIFilters()">${t('显示全部')}</button></div>` : ''}
       <div class="master-detail-grid">
         <div class="panel-card">
@@ -7989,7 +8141,7 @@ function doctorQuickAction(kind) {
   if (kind === 'privacy_fda') {
     sendNativeBridge({ action: 'openPrivacySettings', pane: 'fullDiskAccess' });
   } else if (kind === 'memory') {
-    releaseFileCache();
+    optimizeMemory();
   } else if (kind === 'clean') {
     if (inTray) sendNativeBridge({ action: 'menubarOpenClean' });
     else switchModule('clean');
@@ -8235,6 +8387,7 @@ document.addEventListener('keydown', (e) => {
     const historyDraft = sameScope && STATE.module === 'history' ? s.querySelector('#customWhitelistInput')?.value : undefined;
     const historyOpen = sameScope && STATE.module === 'history' ? Array.from(s.querySelectorAll('.history-panel details[data-history-id][open]')).map(d => ({ id: d.dataset.historyId, paths: Array.from(d.querySelectorAll('.history-paths')).map(p => p.open) })) : [];
     const aiToolFocus = sameScope && STATE.module === 'ai_moon' && document.activeElement.matches('.ai-tool-filter select');
+    const aiRetentionFocus = sameScope && STATE.module === 'ai_moon' && document.activeElement.matches('.ai-session-retention select');
     let idx = -1;
     let analysisFocus = null;
     let inspIdx = -1;
@@ -8264,7 +8417,7 @@ document.addEventListener('keydown', (e) => {
       Array.from(s.querySelectorAll('.list-body,.analysis-other-body')).forEach((n, i) => { if (scrolls[i]) n.scrollTop = scrolls[i]; });
       if (idx >= 0) {
         const list = focusables();
-        let target = aiToolFocus ? s.querySelector('.ai-tool-filter select') : undefined;
+        let target = aiToolFocus ? s.querySelector('.ai-tool-filter select') : aiRetentionFocus ? s.querySelector('.ai-session-retention select') : undefined;
         if (analysisFocus) {
           const path = '[data-path="' + CSS.escape(analysisFocus.path) + '"]';
           const action = '[data-analyze-action="' + analysisFocus.action + '"]:not(:disabled)';
@@ -8657,6 +8810,7 @@ document.addEventListener('keydown', (e) => {
     renderModule();
     renderMenuBarTrayContent();
     if (document.getElementById('runtimeModal')?.classList.contains('open')) renderRuntimePanel();
+    if (document.getElementById('memoryModal')?.classList.contains('open')) renderMemoryMaintenance();
     {  // the doctor list is rendered once and kept while closed, so refresh it open or not
       renderDoctorChecksList(null);
       const checks = Array.isArray(STATE.doctorChecks) ? STATE.doctorChecks.length : 0;

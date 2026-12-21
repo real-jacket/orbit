@@ -92,7 +92,7 @@ fs.writeFileSync(dir + '/fixtures.js', setup + setupEn);
 const scenarios = [];
 const modules = ['clean', 'ai_moon', 'software', 'optimize', 'analyze', 'status', 'purge', 'history'];
 for (const width of [1380, 1060, 880]) for (const theme of ['dark', 'light']) for (const mod of modules) scenarios.push({ name: `${width}-${theme}-${mod}`, width, height: width === 880 ? 620 : 860, script: `qaReset(); document.documentElement.dataset.theme='${theme}'; switchModule('${mod}');` });
-const add = (name, script) => scenarios.push({ name, width: 1380, height: 860, script: 'qaReset();window.isNativeMacApp=false;closeMemoryMaintenance();clearTimeout(window._memoryMaintenanceTimer);await Promise.resolve(); ' + script });
+const add = (name, script) => scenarios.push({ name, width: 1380, height: 860, script: 'qaReset();window.isNativeMacApp=false;closeMemoryMaintenance();clearTimeout(window._memoryMaintenanceTimer);clearTimeout(window._cachePurgeStatusTimer);await Promise.resolve(); ' + script });
 const historyFooterScript = `
   STATE.historyLogs=Array.from({length:16},(_,idx)=>({...structuredClone(STATE.historyLogs[0]),id:'fixture-history-'+idx}));
   STATE.whitelist=[qaFixture.homePath+'/.ollama/models',qaFixture.homePath+'/Library/Caches/com.apple.e5rt.e5bundlecache',qaFixture.homePath+'/Library/Logs'];
@@ -1798,22 +1798,22 @@ add('tray-clean-entry-before-scan-and-after-read-denial',compactTraySetup+`
   clean.click();await qaSettle();
   qaAssert(__qa.actions.length===1&&__qa.actions[0].action==='menubarOpenClean'&&!document.getElementById('confirmModal').classList.contains('open'),'permission recovery is reached through the main cleanup page without executing');
 `);
-add('tray-tools-memory-direct-authorization',compactTraySetup+`
-  window.isNativeMacApp=true;renderMenuBarTrayContent();__qa.actions=[];
+add('tray-tools-memory-passwordless',compactTraySetup+`
+  window.isNativeMacApp=true;STATE.cachePurgeAuth={...DEFAULT_STATE.cachePurgeAuth,ready:true,passwordless:true,username:'orbit_test'};STATE.memory={appGb:12,wiredGb:3,compressedGb:1,cacheGb:6.2};renderMenuBarTrayContent();__qa.actions=[];
   const opener=tray.querySelector('[data-tray-key="memory-tools"]');opener.focus();opener.click();opener.click();await qaSettle();
   const request=__qa.actions.find(a=>a.action==='releaseFileCache');
-  qaAssert(request?.confirmed&&request.requestId&&__qa.actions.length===1,'the direct action sends one correlated request for macOS authorization');
+  qaAssert(request?.confirmed&&request.requestId&&request.force===false&&__qa.actions.length===1,'the passwordless action sends one correlated request without bypassing cooldown');
   qaAssert(!tray.inert&&!document.getElementById('memoryModal').classList.contains('open')&&tray.querySelector('[data-tray-key="memory-tools"]').disabled,'authorization requires no intermediate app dialog and pending clicks cannot repeat it');
   onNativeCachePurgeResult({requestId:'old',ok:true});qaAssert(STATE.memoryMaintenance.pending,'a stale result cannot settle the direct action');
   onNativeCachePurgeResult({requestId:request.requestId,ok:true});
   qaAssert(!STATE.memoryMaintenance.pending&&tray.querySelector('.tray-memory-status').textContent.includes('命令已完成')&&!tray.querySelector('[data-tray-key="memory-tools"]').disabled,'a real result appears inline and permits another explicit action');
 `);
 for(const outcome of ['cancelled','failed','unknown'])add('tray-tools-memory-'+outcome,compactTraySetup+`
-  window.isNativeMacApp=true;renderMenuBarTrayContent();__qa.actions=[];tray.querySelector('[data-tray-key="memory-tools"]').click();
+  window.isNativeMacApp=true;STATE.cachePurgeAuth={...DEFAULT_STATE.cachePurgeAuth,ready:true,passwordless:true,username:'orbit_test'};STATE.memory={appGb:12,wiredGb:3,compressedGb:1,cacheGb:6.2};renderMenuBarTrayContent();__qa.actions=[];tray.querySelector('[data-tray-key="memory-tools"]').click();
   const request=__qa.actions.find(a=>a.action==='releaseFileCache');
   onNativeCachePurgeResult({requestId:request.requestId,ok:false,cancelled:${outcome==='cancelled'},unknown:${outcome==='unknown'},error:'Permission denied'});
   qaAssert(!STATE.memoryMaintenance.pending&&tray.querySelector('.tray-memory-status').textContent.includes('${outcome==='cancelled'?'已取消':outcome==='unknown'?'状态未知':'Permission denied'}')&&!document.getElementById('memoryModal').classList.contains('open'),'native ${outcome} stays explicit inline without another dialog');
-  qaAssert(tray.querySelector('[data-tray-key="memory-tools"]').disabled===${outcome==='unknown'},'an unknown outcome cannot be submitted again');
+  qaAssert(!tray.querySelector('[data-tray-key="memory-tools"]').disabled,'an unknown outcome offers a read-only status check instead of repeating purge');
 `);
 add('tray-tools-memory-hidden-receipt',compactTraySetup+`
   window.isNativeMacApp=true;__qa.actions=[];releaseFileCache();const request=__qa.actions.find(a=>a.action==='releaseFileCache');
@@ -2260,6 +2260,56 @@ add('ai-agent-tool-filter-receipt-and-focus',`
   onNativeRealScanComplete({...payload,aiMoonBands:payload.aiMoonBands.filter(item=>item.tool!=='Claude Desktop')});
   qaAssert(STATE.aiToolFilter==='all'&&document.querySelectorAll('#moduleStage .list-row').length===2,'a receipt removing a tool resets only its obsolete filter rather than hiding all results');
 `);
+const tierSummaryLayoutCheck = `
+  const summary=document.querySelector('.tier-summary'),summaryRect=summary.getBoundingClientRect();
+  for(const child of summary.children){
+    const rect=child.getBoundingClientRect();
+    qaAssert(rect.top>=summaryRect.top-1&&rect.bottom<=summaryRect.bottom+1,'the tier summary contains every wrapped chip and button');
+  }
+  const following=summary.nextElementSibling;
+  if(following?.getClientRects().length)qaAssert(summaryRect.bottom<=following.getBoundingClientRect().top+1,'the tier summary reserves its full height before the next section');
+  for(const coverage of document.querySelectorAll('.ai-scan-coverage,.clean-scan-coverage')){
+    for(const source of [summary,summary.querySelector('.tier-select')])for(const target of [coverage,...coverage.querySelectorAll('*')]){
+      const a=source.getBoundingClientRect(),b=target.getBoundingClientRect();
+      qaAssert(a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1,'the tier summary and its button never overlap coverage or its children');
+    }
+  }
+`;
+for(const width of [880,1060])for(const theme of ['dark','light'])for(const lang of ['zh','en']){
+  add('ai-session-retention-'+width+'-'+theme+'-'+lang,`
+    document.documentElement.dataset.theme='${theme}';
+    const payload={...structuredClone(qaFixture),aiMoonBands:${JSON.stringify(agentDataFixture)},aiSessionRetentionDays:90};
+    onNativeRealScanComplete(payload);switchModule('ai_moon');
+    const tools=document.querySelector('.ai-tool-filter select');tools.focus();tools.value='Claude Desktop';tools.dispatchEvent(new Event('change',{bubbles:true}));
+    qaAssert(document.activeElement.matches('.ai-tool-filter select')&&document.activeElement.value==='Claude Desktop','tool focus survives filtering with the retention control present');
+    ${lang==='en'?'await qaEn("AI session retention",async()=>{});':''}
+    const retention=document.querySelector('.ai-session-retention select');
+    qaAssert(retention.value==='90'&&[...retention.options].map(option=>option.value).join(',')==='14,30,90','retention defaults to 90 and offers exactly the native supported periods');
+    qaAssert(retention.getAttribute('aria-label')===t('AI 会话保留期')&&retention.getAttribute('aria-describedby')==='aiRetentionNote','retention has an accessible label and safety explanation');
+    qaAssert(document.getElementById('aiRetentionNote').textContent===t('仅影响过期会话；每个项目仍保留最新 5 个，移入废纸篓可还原。'),'retention copy explains scope, newest-five protection and restoration');
+    __qa.actions=[];
+    for(const days of [14,30,90]){
+      const select=document.querySelector('.ai-session-retention select');select.focus();select.value=String(days);select.dispatchEvent(new Event('change',{bubbles:true}));
+      const action=__qa.actions.at(-1);
+      qaAssert(action.action==='setAISessionRetention'&&action.days===days&&STATE.aiSessionRetentionDays===days,'a retention change sends the validated native action');
+      qaAssert(document.activeElement.matches('.ai-session-retention select')&&document.activeElement.value===String(days),'retention focus survives its own rerender');
+      qaAssert(STATE.aiToolFilter==='Claude Desktop'&&document.querySelector('.ai-tool-filter select').value==='Claude Desktop','retention does not reset the selected tool');
+      qaAssert(document.getElementById('toastBanner').textContent.includes(t('正在按 {days} 天会话保留期重新扫描…',{days})),'the rescan notice follows the selected period and language');
+    }
+    qaAssert(__qa.actions.length===3&&STATE.aiMoonBands.every(row=>!row.checked),'retention changes never select cleanup candidates');
+    onNativeRealScanComplete({...payload,aiSessionRetentionDays:14});
+    qaAssert(document.activeElement.matches('.ai-session-retention select')&&document.activeElement.value==='14','native scan receipts update retention and preserve focus');
+    onNativeRealScanComplete({...payload,aiSessionRetentionDays:7});
+    qaAssert(STATE.aiSessionRetentionDays===14&&document.querySelector('.ai-session-retention select').value==='14','invalid native retention leaves the current period intact');
+    document.querySelector('.ai-tool-filter select').focus();renderModule();
+    qaAssert(document.activeElement.matches('.ai-tool-filter select')&&document.activeElement.value==='Claude Desktop','native tool focus remains independently restorable');
+    for(const element of document.querySelectorAll('.ai-filter-controls,.ai-filter-controls label,.ai-filter-controls select,#aiRetentionNote')){
+      const rect=element.getBoundingClientRect();qaAssert(rect.left>=0&&rect.right<=innerWidth+1&&element.scrollWidth<=element.clientWidth+1,'retention and tool controls fit the narrow layout');
+    }
+    ${lang==='en'?'await qaEn("AI session retention after scans",async()=>{});':''}
+    ${tierSummaryLayoutCheck}
+  `);Object.assign(scenarios.at(-1),{width,height:620});
+}
 add('ai-agent-excluded-only-tool',`
   onNativeRealScanComplete({...structuredClone(qaFixture),aiMoonBands:[],readWarnings:[],aiExcludedRoots:[{tool:'Claude Desktop',path:'~/Library/Application Support/Claude/Code Cache',reason:'白名单排除：~/Library/Application Support'}]});switchModule('ai_moon');
   const summary=document.querySelector('.ai-scan-coverage'),filter=document.querySelector('.ai-tool-filter select');
@@ -2658,9 +2708,9 @@ const tierExpect = {
   ai_moon: { safe: 1, review: 0.2, protected: 5.6, rows: 'STATE.aiMoonBands' },
   purge: { safe: 2.6, review: 4, protected: 1.5, rows: '[].concat(STATE.purgeItems,STATE.installerFiles)' },
 };
-for (const mod of Object.keys(tierExpect)) for (const theme of ['dark', 'light']) for (const lang of ['zh', 'en']) {
+for (const width of [880,1380]) for (const mod of Object.keys(tierExpect)) for (const theme of ['dark', 'light']) for (const lang of ['zh', 'en']) {
   const e = tierExpect[mod];
-  add(`tier-summary-${mod}-${theme}-${lang}`, `
+  add(`tier-summary-${mod}-${theme}-${lang}${width===880?'-880':''}`, `
     document.documentElement.dataset.theme='${theme}';${tierSetup}switchModule('${mod}');await qaSettle();
     const bar=document.querySelector('[data-tier-summary="${mod}"]');
     qaAssert(bar,'${mod} shows the recommendation summary');
@@ -2680,7 +2730,9 @@ for (const mod of Object.keys(tierExpect)) for (const theme of ['dark', 'light']
     bar.querySelector('[data-tier-select]').click();await qaSettle();
     qaAssert(rows.filter(r=>r.tier==='safe').every(r=>r.checked)&&rows.filter(r=>r.tier!=='safe').every(r=>!r.checked&&(r.subpaths||[]).every(sp=>!sp.checked)),'select recommended leaves exactly the safe set checked');
     ${lang === 'en' ? `await qaEn('tier summary ${mod}');qaAssert(document.querySelector('[data-tier-summary="${mod}"] [data-tier-safe]').textContent.startsWith('Recommended'),'English summary reads Recommended');` : `qaAssert(document.querySelector('[data-tier-summary="${mod}"] [data-tier-safe]').textContent.startsWith('推荐清理'),'summary headline');`}
+    ${tierSummaryLayoutCheck}
   `);
+  Object.assign(scenarios.at(-1),{width,height:width===880?620:860});
 }
 add('tier-partial-does-not-block-clean', `
   ${tierSetup}switchModule('clean');await qaSettle();
@@ -3005,5 +3057,122 @@ add('ai-worktree-partial-measurement', `${worktreeSetup}
   ${openWorktreeSource}
 `);
 for (const theme of ['light', 'dark']) scenarios.push({ name: 'icons-sheet-' + theme, width: 1300, height: 500, script: `qaReset();(${iconSheet.toString()})('${theme}');` });
+for (const [width,height] of [[420,680],[420,560],[360,480]]) for (const theme of ['dark','light']) for (const lang of ['zh','en']) {
+  scenarios.push({name:`tray-responsive-${width}x${height}-${theme}-${lang}`,width,height,script:`qaReset();window.isNativeMacApp=true;closeMemoryMaintenance();clearTimeout(window._memoryMaintenanceTimer);clearTimeout(window._cachePurgeStatusTimer);document.documentElement.dataset.theme='${theme}';${compactTraySetup}
+    STATE.memory={appGb:12,wiredGb:3,compressedGb:1,cacheGb:6.2};onNativeCachePurgeAuthStatus({passwordless:false,username:'orbit_test'});
+    ${lang==='en'?"await qaEn('responsive menu');":'await qaSettle();'}
+    for(const passwordless of [false,true]){
+      onNativeCachePurgeAuthStatus({passwordless,username:'orbit_test'});await qaSettle();
+      const optimize=tray.querySelector('[data-tray-key="memory-tools"]'),settings=tray.querySelector('[data-tray-key="memory-settings"]');
+      qaAssert(!settings.disabled&&settings.getAttribute('aria-label')===t('内存管理')&&settings.title===t('内存管理'),'memory settings stay available with an accessible label');
+      qaAssert(settings.getBoundingClientRect().width>=24&&settings.getBoundingClientRect().left>=optimize.getBoundingClientRect().right-1,'settings fit beside the optimization button');
+      qaAssert([optimize,...optimize.querySelectorAll('.tray-awake-label > span,small')].every(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1),'memory title and subtitle wrap without clipping');
+      qaAssert(tray.scrollWidth<=tray.clientWidth,'both authorization states fit the menu width');
+    }
+    qaAssert(document.documentElement.scrollWidth<=document.documentElement.clientWidth&&tray.scrollWidth<=tray.clientWidth,'the menu has no horizontal overflow');
+    if(innerHeight>480)qaAssert(tray.querySelector('.tray-footer').getBoundingClientRect().bottom<=innerHeight,'the full footer is visible without scrolling');
+    for(const button of tray.querySelectorAll('.tray-actions button,.tray-quick,.tray-footer button')){button.scrollIntoView({block:'nearest'});const r=button.getBoundingClientRect();qaAssert(r.top>=0&&r.bottom<=innerHeight,'all menu actions are reachable');}
+  `});
+}
+const memoryAuthSetup=compactTraySetup+`
+  window.isNativeMacApp=true;STATE.memory={appGb:12,wiredGb:3,compressedGb:1,cacheGb:6.2};
+  onNativeCachePurgeAuthStatus({passwordless:false,ruleManaged:false,username:'orbit_test'});__qa.actions=[];
+`;
+const memoryLabelsCheck=`
+  const memoryMain=document.querySelector('#memoryMaintenanceStats .memory-overview-main');
+  qaAssert(memoryMain?.querySelector('small')?.textContent===t('已用内存'),'the large memory value has an explicit used-memory label');
+  qaAssert(memoryMain.querySelector('b').textContent===fmtNum(STATE.memUsedGb,1)+' GiB','the labeled value remains total used memory');
+  qaAssert(document.querySelector('#memoryModal .panel-header .runtime-status').textContent===t('内存概览与文件缓存'),'the header distinguishes the memory overview from file cache');
+  qaAssert(document.getElementById('memoryMaintenanceStats').textContent.includes(t('文件缓存 {cache} GiB；',{cache:fmtNum(STATE.memory.cacheGb,1)})),'the actual file-cache value remains separate');
+`;
+for(const [width,height] of [[420,680],[420,560],[360,480]])for(const theme of ['dark','light'])for(const lang of ['zh','en']){
+  add(`memory-tools-labels-${width}x${height}-${theme}-${lang}`,memoryAuthSetup+`
+    document.documentElement.dataset.theme='${theme}';openMemoryMaintenance();
+    ${lang==='en'?"await qaEn('memory labels');":'await qaSettle();'}
+    ${memoryLabelsCheck}
+    const sheet=document.querySelector('#memoryModal .memory-panel');
+    qaAssert(sheet.scrollWidth<=sheet.clientWidth+1,'the memory overview fits narrow windows');
+    for(const el of sheet.querySelectorAll('.panel-header,.memory-overview-main,small,b'))qaAssert(el.scrollWidth<=el.clientWidth+1,'memory labels and values do not clip');
+  `);Object.assign(scenarios.at(-1),{width,height});
+}
+for(const lang of ['zh','en']){
+  const checkEnglish=lang==='en'?"await qaEn('memory tools');":'await qaSettle();';
+  add('memory-tools-settings-passwordless-'+lang,memoryAuthSetup+`
+    ${lang==='en'?"qaEnglishFixture();I18N.setLang('en',false);":''}
+    onNativeCachePurgeAuthStatus({passwordless:true,ruleManaged:true,username:'orbit_test'});
+    for(const [pending,unknown,authPending] of [[false,false,false],[true,false,false],[true,true,false],[false,false,true]]){
+      Object.assign(STATE.memoryMaintenance,{pending,unknown});STATE.cachePurgeAuth.pending=authPending;renderMenuBarTrayContent();
+      const settings=tray.querySelector('[data-tray-key="memory-settings"]');qaAssert(!settings.disabled,'settings stay enabled during optimization and authorization');
+      __qa.actions=[];settings.click();await qaSettle();
+      qaAssert(document.getElementById('memoryModal').classList.contains('open'),'passwordless users can reopen memory management');
+      ${memoryLabelsCheck}
+      qaAssert(document.getElementById('memoryAuthBtn').textContent===t(authPending?'等待 macOS 授权…':'撤销免密授权'),'settings retain the appropriate authorization action');
+      qaAssert(__qa.actions.length===1&&__qa.actions[0].action==='requestCachePurgeAuthStatus','opening settings only probes authorization');
+      closeMemoryMaintenance();
+    }
+    Object.assign(STATE.memoryMaintenance,{pending:false,unknown:false});STATE.cachePurgeAuth.pending=false;renderMenuBarTrayContent();${checkEnglish}
+  `);Object.assign(scenarios.at(-1),{width:420,height:680});
+  add('memory-tools-unconfigured-'+lang,memoryAuthSetup+`
+    tray.querySelector('[data-tray-key="memory-tools"]').click();await qaSettle();
+    const modal=document.getElementById('memoryModal'),authButton=document.getElementById('memoryAuthBtn');
+    qaAssert(modal.classList.contains('open')&&__qa.actions.every(a=>a.action==='requestCachePurgeAuthStatus'),'an unconfigured menu opens details and only performs a read-only probe');
+    qaAssert(modal.textContent.includes('仅授权当前用户')&&modal.textContent.includes('/usr/sbin/purge')&&modal.textContent.includes('查看内存进程'),'the optional fixed-command authorization and process entry are visible');
+    qaAssert(!authButton.disabled&&document.getElementById('memoryReleaseBtn').textContent.includes('需输入密码'),'explicit authorization is available before release');
+    authButton.focus();const sample=structuredClone(qaTelemetry);sample.memory={appGb:12,wiredGb:3,compressedGb:1,cacheGb:7};onNativeRealTelemetry(sample);
+    qaAssert(document.getElementById('memoryAuthBtn')===authButton&&document.activeElement===authButton,'live samples preserve the authorization button and its keyboard focus');
+    qaAssert(document.getElementById('memoryMaintenanceStats').textContent.includes('7.0 GiB'),'live samples refresh actual cache data');
+    ${checkEnglish}
+    ${memoryLabelsCheck}
+  `);Object.assign(scenarios.at(-1),{width:420,height:680});
+  add('memory-tools-auth-actions-'+lang,memoryAuthSetup+`
+    openMemoryMaintenance();__qa.actions=[];toggleCachePurgeAuth();toggleCachePurgeAuth();
+    let request=__qa.actions.at(-1);qaAssert(request.action==='enablePasswordlessPurge'&&request.confirmed&&__qa.actions.length===1&&document.getElementById('memoryAuthBtn').disabled,'one confirmed enable action disables repeated authorization');
+    onNativeCachePurgeAuthStatus({action:request.action,requestId:request.requestId,ok:false,passwordless:false,ruleManaged:false,username:'orbit_test',error:'Fixture failure'});
+    qaAssert(!document.getElementById('memoryAuthBtn').disabled&&!STATE.cachePurgeAuth.pending&&STATE.memoryMaintenance.status.includes('Fixture failure'),'an installation error restores the button with the actual cause');
+    qaAssert(STATE.cachePurgeAuth.error===''&&!document.getElementById('memoryAuthStatus').textContent.includes('Fixture failure'),'installation failure stays in the operation status');
+    toggleCachePurgeAuth();request=__qa.actions.at(-1);onNativeCachePurgeAuthStatus({action:request.action,requestId:request.requestId,ok:false,cancelled:true,passwordless:false,username:'orbit_test',error:'exit status 1: User canceled. (-128)'});
+    qaAssert(!STATE.cachePurgeAuth.pending&&STATE.memoryMaintenance.status.includes('已取消'),'cancellation never claims authorization succeeded');
+    qaAssert(STATE.cachePurgeAuth.error===''&&!document.getElementById('memoryAuthStatus').textContent.includes('(-128)'),'cancellation does not become a verification failure');
+    toggleCachePurgeAuth();request=__qa.actions.at(-1);onNativeCachePurgeAuthStatus({action:request.action,requestId:request.requestId,ok:true,passwordless:true,ruleManaged:true,username:'orbit_test'});
+    qaAssert(STATE.cachePurgeAuth.passwordless&&document.getElementById('memoryAuthBtn').textContent.includes('撤销')&&!document.getElementById('memoryReleaseBtn').disabled,'a successful receipt enables revocation and manual release');
+    toggleCachePurgeAuth();request=__qa.actions.at(-1);qaAssert(request.action==='disablePasswordlessPurge'&&request.confirmed,'revocation is separately confirmed');
+    onNativeCachePurgeAuthStatus({action:request.action,requestId:request.requestId,ok:true,passwordless:false,ruleManaged:false,username:'orbit_test'});
+    qaAssert(!STATE.cachePurgeAuth.passwordless&&!STATE.cachePurgeAuth.pending&&!__qa.actions.some(a=>a.action==='releaseFileCache'),'authorization changes never trigger purge automatically');
+    ${checkEnglish}
+  `);Object.assign(scenarios.at(-1),{width:420,height:680});
+  for(const pressure of ['normal','warn']){
+    add('memory-tools-small-cache-'+pressure+'-'+lang,memoryAuthSetup+`
+      ${lang==='en'?"qaEnglishFixture();I18N.setLang('en',false);":''}
+      STATE.memory.cacheGb=0.2;STATE.power.memPressure='${pressure}';onNativeCachePurgeAuthStatus({passwordless:true,username:'orbit_test'});
+      const subtitle=tray.querySelector('[data-tray-key="memory-tools"] small').textContent;qaAssert(subtitle.includes('0.2 GiB')&&subtitle.includes(t('${pressure==='normal'?'无需释放':'已免密'}')),'subtitle uses the measured cache and pressure');
+      optimizeMemory();qaAssert(!__qa.actions.some(a=>a.action==='releaseFileCache')&&STATE.memoryMaintenance.status.includes('${pressure==='normal'?'无需释放':'高内存进程'}'),'small caches do not trigger an unnecessary purge');
+      qaAssert(document.getElementById('toastBanner').textContent.includes(t(STATE.memoryMaintenance.status,STATE.memoryMaintenance.statusArgs)),'small-cache guidance is rendered in the chosen language');
+      openMemoryMaintenance();document.getElementById('memoryReleaseBtn').click();const request=__qa.actions.find(a=>a.action==='releaseFileCache');qaAssert(request?.force===true&&request.confirmed,'details permit an explicit forced release');
+      onNativeCachePurgeResult({requestId:request.requestId,ok:false,cancelled:true});${checkEnglish}
+    `);Object.assign(scenarios.at(-1),{width:420,height:680});
+  }
+  for(const freed of [1.2,0.03]){
+    add('memory-tools-measurements-'+freed+'-'+lang,memoryAuthSetup+`
+      onNativeCachePurgeAuthStatus({passwordless:true,username:'orbit_test'});optimizeMemory();optimizeMemory();
+      const request=__qa.actions.find(a=>a.action==='releaseFileCache');qaAssert(request?.force===false&&__qa.actions.length===1&&!document.getElementById('memoryModal').classList.contains('open'),'passwordless optimization sends one request without an app dialog');
+      onNativeCachePurgeResult({requestId:request.requestId,ok:true,beforeCacheGb:6.2,afterCacheGb:${6.2-freed},freedCacheGb:${freed},method:'sudoers'});
+      qaAssert(tray.querySelector('.tray-memory-status').textContent.includes('${freed>=0.05?'已释放约 1.2 GiB':'变化不足 0.1 GiB'}'),'the inline result describes the measured file cache change');
+      optimizeMemory();const second=__qa.actions.at(-1);onNativeCachePurgeResult({requestId:second.requestId,ok:false,skipped:true,reason:'cooldown',retryAfterSec:12});
+      qaAssert(STATE.memoryMaintenance.statusArgs.seconds===12&&tray.querySelector('.tray-memory-status').textContent.includes('12'),'cooldown remains a skipped operation with an exact retry interval');
+      openMemoryMaintenance();document.getElementById('memoryReleaseBtn').click();qaAssert(__qa.actions.at(-1).force===true,'explicit release in details can bypass cooldown');
+      onNativeCachePurgeResult({requestId:__qa.actions.at(-1).requestId,ok:true,beforeCacheGb:6.2,afterCacheGb:${6.2-freed},freedCacheGb:${freed}});${checkEnglish}
+    `);Object.assign(scenarios.at(-1),{width:420,height:680});
+  }
+  add('memory-tools-unknown-recovery-'+lang,memoryAuthSetup+`
+    onNativeCachePurgeAuthStatus({passwordless:true,username:'orbit_test'});optimizeMemory();const request=__qa.actions.at(-1);
+    onNativeCachePurgeResult({requestId:request.requestId,ok:false,unknown:true,error:'Fixture timeout'});
+    optimizeMemory();optimizeMemory();let check=__qa.actions.at(-1);qaAssert(check.action==='checkFileCachePurgeStatus'&&__qa.actions.filter(a=>a.action==='checkFileCachePurgeStatus').length===1&&tray.querySelector('[data-tray-key="memory-tools"]').disabled,'unknown requests check once without repeating purge');
+    onNativeCachePurgeStatus({requestId:'obsolete',ok:true});qaAssert(STATE.memoryMaintenance.checking,'stale status replies cannot unlock a request');
+    onNativeCachePurgeStatus({requestId:check.requestId,ok:true,running:true,pending:false,unknown:true});qaAssert(STATE.memoryMaintenance.unknown&&!STATE.memoryMaintenance.checking,'running purge remains locked while allowing another check');
+    optimizeMemory();check=__qa.actions.at(-1);onNativeCachePurgeStatus({requestId:check.requestId,ok:false,error:'Fixture read failure'});qaAssert(STATE.memoryMaintenance.unknown,'a failed status query cannot unlock purge');
+    optimizeMemory();check=__qa.actions.at(-1);onNativeCachePurgeStatus({requestId:check.requestId,ok:true,running:false,pending:false,unknown:false});qaAssert(!STATE.memoryMaintenance.unknown&&!STATE.memoryMaintenance.pending&&!tray.querySelector('[data-tray-key="memory-tools"]').disabled,'an absent-process receipt restores explicit optimization');
+    qaAssert(__qa.actions.filter(a=>a.action==='releaseFileCache').length===1,'recovery itself never repeats purge');${checkEnglish}
+  `);Object.assign(scenarios.at(-1),{width:420,height:680});
+}
 fs.writeFileSync(dir + '/suite.json', JSON.stringify(scenarios));
 console.log(`${scenarios.length} scenarios generated, isolated fixture data only.`);

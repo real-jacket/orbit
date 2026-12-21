@@ -561,6 +561,14 @@ receipts.STATE.deletedPathsRegistry = ['cache', '/tmp/cache'];
 receipts.onNativeRealScanComplete({ cleanGroups: [{ ...partialGroup, sizeGb: 3, cleaned: false }] });
 assert.equal(receipts.STATE.cleanGroups[0].sizeGb, 3, 'fresh measurements override the old deletion registry');
 assert.equal(receipts.STATE.cleanGroups[0].cleaned, false);
+for (const days of [14, 30, 90]) {
+  receipts.onNativeRealScanComplete({ aiSessionRetentionDays: days });
+  assert.equal(receipts.STATE.aiSessionRetentionDays, days, 'native scans report the authoritative session retention');
+}
+for (const days of [undefined, null, 7, '14', 90.5]) {
+  receipts.onNativeRealScanComplete({ aiSessionRetentionDays: days });
+  assert.equal(receipts.STATE.aiSessionRetentionDays, 90, 'missing or invalid retention cannot overwrite the current choice');
+}
 receipts.STATE.softwarePanelMode = 'leftovers';
 receipts.STATE.uninstallMode = 'cache_only';
 receipts.frozenAppPlan = { module: 'software', mode: 'standard', panelMode: 'apps' };
@@ -568,6 +576,43 @@ receipts.movedApp = { entity: { id: 'example', appPath: '/Applications/Example.a
 const frozenRestore = vm.runInContext('buildRestoreData(frozenAppPlan, [movedApp], movedApp.paths)', receipts);
 assert.equal(frozenRestore.type, 'software', 'navigation during execution cannot reclassify the restoration record');
 assert.equal(frozenRestore.uninstallMode, 'standard', 'restore metadata uses the approved mode, not the current one');
+
+// Session retention uses the existing bridge and does not change tool or path selection.
+{
+  const defaults = script.slice(script.indexOf('const DEFAULT_STATE ='), script.indexOf('// Load persisted state'));
+  const restore = script.slice(script.indexOf('let STATE = JSON.parse'), script.indexOf('// 旧版本把自己的伪造值'));
+  const sanitize = script.match(/^STATE\.aiSessionRetentionDays = .*;$/m)[0];
+  const restoredDays = raw => {
+    const target = vm.createContext({ localStorage: { getItem: () => raw } });
+    load('dropSavedFailures', target);
+    vm.runInContext(defaults + restore + sanitize, target);
+    return vm.runInContext('STATE.aiSessionRetentionDays', target);
+  };
+  assert.equal(restoredDays(null), 90, 'a fresh window defaults to 90 days');
+  assert.equal(restoredDays('{'), 90, 'corrupted storage defaults to 90 days');
+  for (const days of [14, 30, 90]) assert.equal(restoredDays(JSON.stringify({ aiSessionRetentionDays: days })), days);
+  for (const days of [null, 7, '14', {}, []]) assert.equal(restoredDays(JSON.stringify({ aiSessionRetentionDays: days })), 90);
+  const actions = [], notices = [];
+  let renders = 0;
+  const target = vm.createContext({
+    STATE: { aiSessionRetentionDays: 90, aiToolFilter: 'Codex', aiMoonBands: [{ checked: false, subpaths: [{ checked: true }] }] },
+    sendNativeBridge: action => actions.push(JSON.parse(JSON.stringify(action))),
+    renderModule: () => renders++, showToast: text => notices.push(text),
+  });
+  load('setAISessionRetention', target);
+  const selected = JSON.stringify(target.STATE.aiMoonBands);
+  for (const days of [14, 30, 90]) {
+    target.setAISessionRetention(String(days));
+    assert.equal(target.STATE.aiSessionRetentionDays, days);
+    assert.deepEqual(actions.at(-1), { action: 'setAISessionRetention', days }, 'the existing bridge receives a numeric validated value');
+    assert.match(notices.at(-1), new RegExp('按 ' + days + ' 天会话保留期重新扫描'));
+  }
+  for (const value of ['', null, undefined, 0, 15, 90.5, 'invalid']) target.setAISessionRetention(value);
+  assert.equal(actions.length, 3, 'invalid choices never request a native rescan');
+  assert.equal(renders, 3);
+  assert.equal(target.STATE.aiToolFilter, 'Codex');
+  assert.equal(JSON.stringify(target.STATE.aiMoonBands), selected, 'retention changes preserve checked paths');
+}
 
 // 卸载模式、三区清单、整根回执和还原元数据必须一致。
 {
@@ -1090,4 +1135,81 @@ assert.equal(popoverTheme.target.STATE.theme, 'dark', 'the popover follows the p
 popoverTheme.target.toggleTheme();
 assert.equal(popoverTheme.actions.length, 0, 'the popover cannot change the native theme');
 assert.equal(popoverTheme.store.orbit_theme, 'dark', 'the popover cannot overwrite the main window preference');
-console.log('UI regression checks passed: frozen selections, protected AI paths, scoped scan receipts, real treemap areas, system appearance and dual-theme contrast; inline JavaScript parses.');
+{
+  const actions = [], timers = new Map(), modals = new Set();
+  const memory = vm.createContext({
+    STATE: { memory: { cacheGb: 6.2 }, cachePurgeAuth: { ready: true, passwordless: false, ruleManaged: false }, memoryMaintenance: { pending: false, unknown: false, checking: false, requestId: '', status: '' } },
+    document: { getElementById: () => ({ classList: { add: name => modals.add(name) } }) },
+    isNativeMacApp: true, bridgeRequestSeq: 0,
+    sendNativeBridge: message => actions.push(message),
+    renderMemoryMaintenance() {}, renderMenuBarTrayContent() {}, showToast() {},
+    powerInfo: () => ({ memPressure: memory.STATE.pressure || 'normal' }),
+    hasNum: value => typeof value === 'number' && Number.isFinite(value), fmtNum: value => value.toFixed(1),
+    setTimeout: (callback, delay) => { timers.set(delay, callback); return delay; }, clearTimeout() {},
+  });
+  memory.window = memory;
+  ['cachePurgeSubtitle', 'optimizeMemory', 'checkCachePurgeStatus', 'toggleCachePurgeAuth', 'openMemoryMaintenance', 'releaseFileCache'].forEach(name => load(name, memory));
+  vm.runInContext('optimizeMemory()', memory);
+  assert.ok(modals.has('open'), 'unconfigured memory optimization opens its details before authorization');
+  assert.deepEqual(actions.map(a => a.action), ['requestCachePurgeAuthStatus'], 'opening details only probes authorization');
+  memory.onNativeCachePurgeAuthStatus({ passwordless: true, username: 'orbit_test' });
+  const memorySettings = html.match(/<button[^>]*data-tray-key="memory-settings"[^>]*>/)?.[0];
+  assert.ok(memorySettings && !memorySettings.includes('disabled'), 'memory settings stay accessible independently of optimization');
+  assert.match(memorySettings, /aria-label="[^"]*内存管理/);
+  assert.match(memorySettings, /title="[^"]*内存管理/);
+  modals.clear();
+  const beforeSettingsActions = actions.length;
+  vm.runInContext(memorySettings.match(/onclick="([^"]+)"/)[1], memory);
+  assert.ok(modals.has('open'), 'passwordless users can reopen memory management from its settings button');
+  assert.deepEqual(actions.slice(beforeSettingsActions).map(a => a.action), ['requestCachePurgeAuthStatus'], 'settings only open details and probe authorization');
+  memory.STATE.memory.cacheGb = 0.2;
+  vm.runInContext('optimizeMemory()', memory);
+  assert.match(memory.STATE.memoryMaintenance.status, /无需释放/, 'small caches with normal pressure do not purge');
+  memory.STATE.pressure = 'warn';
+  vm.runInContext('optimizeMemory()', memory);
+  assert.match(memory.STATE.memoryMaintenance.status, /高内存进程/, 'application pressure recommends process inspection');
+  memory.STATE.memory.cacheGb = 6.2;
+  vm.runInContext('optimizeMemory();optimizeMemory()', memory);
+  const release = actions.filter(a => a.action === 'releaseFileCache');
+  assert.equal(release.length, 1, 'passwordless clicks cannot overlap a pending request');
+  assert.equal(release[0].force, false, 'one-click optimization respects native cooldown');
+  memory.onNativeCachePurgeResult({ requestId: release[0].requestId, ok: true, beforeCacheGb: 6.2, afterCacheGb: 5, freedCacheGb: 1.2 });
+  assert.equal(memory.STATE.memoryMaintenance.statusArgs.freed, '1.2', 'success displays measured file cache release');
+  vm.runInContext('releaseFileCache()', memory);
+  memory.onNativeCachePurgeResult({ requestId: actions.at(-1).requestId, ok: false, skipped: true, reason: 'cooldown', retryAfterSec: 12 });
+  assert.equal(memory.STATE.memoryMaintenance.statusArgs.seconds, 12, 'cooldown does not invent completion');
+  vm.runInContext('releaseFileCache(true)', memory);
+  assert.equal(actions.at(-1).force, true, 'only an explicit manual action bypasses cooldown');
+  memory.onNativeCachePurgeResult({ requestId: actions.at(-1).requestId, ok: false, unknown: true });
+  vm.runInContext('optimizeMemory();optimizeMemory()', memory);
+  assert.equal(actions.filter(a => a.action === 'checkFileCachePurgeStatus').length, 1, 'unknown clicks only check status, without repeating purge');
+  memory.onNativeCachePurgeStatus({ requestId: 'stale', ok: true });
+  assert.equal(memory.STATE.memoryMaintenance.checking, true, 'stale status replies cannot unlock a request');
+  timers.get(5000)();
+  assert.equal(memory.STATE.memoryMaintenance.checking, false, 'a lost read-only status reply permits another check');
+  assert.equal(memory.STATE.memoryMaintenance.unknown, true, 'a lost status reply preserves the purge lock');
+  vm.runInContext('optimizeMemory()', memory);
+  memory.onNativeCachePurgeStatus({ requestId: actions.at(-1).requestId, ok: true, running: false, pending: false, unknown: false });
+  assert.equal(memory.STATE.memoryMaintenance.unknown, false, 'only a reliable absent-process reply unlocks unknown');
+  memory.STATE.cachePurgeAuth.passwordless = false;
+  vm.runInContext('toggleCachePurgeAuth();toggleCachePurgeAuth()', memory);
+  assert.equal(actions.filter(a => a.action === 'enablePasswordlessPurge').length, 1, 'authorization cannot overlap');
+  const authRequest = actions.at(-1);
+  assert.equal(authRequest.confirmed, true, 'authorization requires explicit button confirmation');
+  memory.STATE.cachePurgeAuth.error = 'Prior probe failure';
+  memory.onNativeCachePurgeAuthStatus({ action: authRequest.action, requestId: authRequest.requestId, username: 'orbit_test', cancelled: true, ok: false, error: 'exit status 1: User canceled. (-128)' });
+  assert.equal(memory.STATE.cachePurgeAuth.pending, false, 'cancellation restores the authorization button');
+  assert.equal(memory.STATE.cachePurgeAuth.error, '', 'cancellation does not pollute authorization verification');
+  assert.equal(memory.STATE.memoryMaintenance.status, '已取消免密授权操作。');
+  vm.runInContext('toggleCachePurgeAuth()', memory);
+  const failedAuthRequest = actions.at(-1);
+  memory.onNativeCachePurgeAuthStatus({ action: failedAuthRequest.action, requestId: failedAuthRequest.requestId, username: 'orbit_test', ok: false, error: 'Fixture installation failure' });
+  assert.equal(memory.STATE.cachePurgeAuth.error, '', 'installation failures do not pollute authorization verification');
+  assert.match(memory.STATE.memoryMaintenance.status, /Fixture installation failure/, 'the operation still shows the actual failure');
+  memory.onNativeCachePurgeAuthStatus({ passwordless: false, username: 'orbit_test', error: 'Fixture probe failure' });
+  assert.equal(memory.STATE.cachePurgeAuth.error, 'Fixture probe failure', 'read-only probe errors retain their verification status');
+  memory.onNativeCachePurgeAuthStatus({ passwordless: true, ruleManaged: true, username: 'orbit_test' });
+  vm.runInContext('toggleCachePurgeAuth()', memory);
+  assert.equal(actions.at(-1).action, 'disablePasswordlessPurge', 'revocation uses the fixed native action');
+}
+console.log('UI regression checks passed: frozen selections, protected AI paths, scoped scan receipts, real treemap areas, system appearance, dual-theme contrast, and memory authorization; inline JavaScript parses.');

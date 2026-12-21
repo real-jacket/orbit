@@ -292,6 +292,14 @@ func pushCaffeinateState(active bool) {
 	evaluate("window.onNativeCaffeinate ? window.onNativeCaffeinate("+jsonOf(map[string]any{"active": active})+") : undefined", true)
 }
 
+func pushCachePurgeResult(result map[string]any) {
+	evaluate("window.onNativeCachePurgeResult ? window.onNativeCachePurgeResult("+jsonOf(result)+") : undefined", true)
+}
+
+func pushCachePurgeAuthStatus(status cachePurgeAuthStatus) {
+	evaluate("window.onNativeCachePurgeAuthStatus ? window.onNativeCachePurgeAuthStatus("+jsonOf(status)+") : undefined", true)
+}
+
 // pushWhitelistChanged tells the page the protection list changed, so it can
 // redraw the whitelist view and rescan without guessing.
 func pushWhitelistChanged(action, path string, policy scanner.Whitelist, err error, alreadyExists bool, removedCount int) {

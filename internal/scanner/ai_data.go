@@ -1,12 +1,17 @@
 package scanner
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mymoles/mole-studio/internal/fsread"
 )
 
 type aiDataSpec struct {
@@ -81,7 +86,7 @@ func buildAICacheSpecs() []aiDataSpec {
 		owners                   []string
 	}{
 		{"codex", "Codex", "Codex", "", []string{"Codex", "codex", "ChatGPT"}},
-		{"claude", "Claude Desktop", "Claude", "com.anthropic.claudefordesktop", []string{"Claude"}},
+		{"claude", "Claude Desktop", "Claude", "com.anthropic.claudefordesktop", []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie", "claude-magpie"}},
 		{"cursor", "Cursor / Cursor Agent", "Cursor", "Cursor", []string{"Cursor", "cursor", "cursor-agent"}},
 		{"windsurf", "Windsurf", "Windsurf", "Windsurf", []string{"Windsurf", "windsurf"}},
 		{"chatgpt", "ChatGPT", "ChatGPT", "com.openai.chat", []string{"ChatGPT"}},
@@ -90,6 +95,8 @@ func buildAICacheSpecs() []aiDataSpec {
 		{"kiro", "Kiro", "Kiro", "Kiro", []string{"Kiro", "kiro"}},
 		{"cherrystudio", "Cherry Studio", "CherryStudio", "CherryStudio", []string{"Cherry Studio", "CherryStudio"}},
 		{"jan", "Jan", "Jan", "Jan", []string{"Jan", "jan"}},
+		{"antigravity", "Antigravity", "Antigravity", "com.google.antigravity", []string{"Antigravity"}},
+		{"qoder", "Qoder", "com.qoder.app.stable", "", []string{"Qoder"}},
 	} {
 		var roots []string
 		if tool.cache != "" {
@@ -104,6 +111,12 @@ func buildAICacheSpecs() []aiDataSpec {
 			roots = append(roots, "~/Library/Caches/com.kangfenmao.CherryStudio")
 		case "jan":
 			roots = append(roots, "~/Library/Caches/jan.ai.app")
+		case "antigravity":
+			roots = append(roots, "~/Library/Caches/antigravity")
+		case "qoder":
+			for _, name := range []string{"Cache", "Code Cache", "GPUCache", "DawnWebGPUCache", "DawnGraphiteCache"} {
+				roots = append(roots, "~/Library/Application Support/com.qoder.app.stable/Partitions/qoder-browser/"+name)
+			}
 		}
 		for _, name := range []string{"Cache", "Code Cache", "GPUCache", "GraphiteDawnCache", "GPUPersistentCache"} {
 			roots = append(roots, "~/Library/Application Support/"+tool.support+"/"+name)
@@ -127,6 +140,26 @@ func buildAICacheSpecs() []aiDataSpec {
 			tool: tool.name, band: "可重建缓存", owners: tool.owners,
 		})
 	}
+	// Claim updater leaves before the broader inspection-only runtime roots.
+	for _, tool := range []struct {
+		id, name string
+		roots    []string
+		owners   []string
+	}{
+		{"codex", "Codex", []string{"~/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/Installation", "~/Library/Caches/com.openai.codex/org.sparkle-project.Sparkle/PersistentDownloads"}, []string{"Codex", "codex", "ChatGPT"}},
+		{"claude", "Claude Desktop", []string{"~/Library/Caches/com.anthropic.claudefordesktop.ShipIt"}, []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie", "claude-magpie"}},
+		{"antigravity", "Antigravity", []string{"~/Library/Caches/com.google.antigravity.ShipIt"}, []string{"Antigravity", "antigravity-cli", "gemini"}},
+		{"qoder", "Qoder", []string{"~/Library/Caches/qoder-updater"}, []string{"Qoder", "qoder"}},
+		{"t3code", "T3 Code", []string{"~/Library/Caches/t3code-updater"}, []string{"T3 Code", "T3 Code (Alpha)", "t3code"}},
+	} {
+		specs = append(specs, aiDataSpec{
+			spec: CatalogSpec{ID: "ai_" + tool.id + "_updater", Category: tool.name, Name: tool.name + " · 更新暂存缓存", Roots: tool.roots, Tier: "review",
+				Reason:  "更新下载与安装暂存；确认工具已退出且不再需要这些更新后再选择",
+				Impact:  "只处理已识别的更新暂存目录，不包含启动器、会话或凭据。工具运行、文件打开或状态未知时保留；需要时可重新下载更新。",
+				Rebuild: "需要时重新下载更新"},
+			tool: tool.name, band: "更新暂存缓存", owners: tool.owners,
+		})
+	}
 	// Ported from tw93/Mole V1.72.0 lib/clean/dev.sh clean_t3code_desktop_caches
 	specs = append(specs, aiDataSpec{
 		spec: CatalogSpec{ID: "ai_t3code_cache", Category: "T3 Code", Name: "T3 Code · 预览缓存", Tier: "safe",
@@ -137,18 +170,20 @@ func buildAICacheSpecs() []aiDataSpec {
 		tool: "T3 Code", band: "可重建缓存", owners: []string{"T3 Code", "T3 Code (Alpha)", "t3code"}, previews: true,
 	})
 	for _, tool := range []struct {
-		id, name string
-		roots    []string
-		owners   []string
+		id, name, tier string
+		roots          []string
+		owners         []string
 	}{
-		{"codex", "Codex", []string{"~/.codex/log"}, []string{"Codex", "codex", "ChatGPT"}},
-		{"claude_code", "Claude Code", []string{"~/.claude/debug"}, []string{"Claude", "claude"}},
-		{"copilot", "GitHub Copilot CLI", []string{"~/.copilot/logs"}, []string{"copilot", "github-copilot"}},
-		{"opencode", "OpenCode", []string{"~/.local/share/opencode/log"}, []string{"opencode", "OpenCode"}},
-		{"claude_desktop", "Claude Desktop", []string{"~/Library/Logs/Claude"}, []string{"Claude"}},
+		{"codex", "Codex", "safe", []string{"~/.codex/log"}, []string{"Codex", "codex", "ChatGPT"}},
+		{"claude_code", "Claude Code", "safe", []string{"~/.claude/debug"}, []string{"Claude", "claude"}},
+		{"copilot", "GitHub Copilot CLI", "safe", []string{"~/.copilot/logs"}, []string{"copilot", "github-copilot"}},
+		{"opencode", "OpenCode", "safe", []string{"~/.local/share/opencode/log"}, []string{"opencode", "OpenCode"}},
+		{"claude_desktop", "Claude Desktop", "safe", []string{"~/Library/Logs/Claude"}, []string{"Claude"}},
+		{"antigravity", "Antigravity", "review", []string{"~/.gemini/antigravity-cli/log"}, []string{"Antigravity", "antigravity-cli", "gemini"}},
+		{"qoder", "Qoder", "review", []string{"~/.qoder/logs", "~/Library/Application Support/com.qoder.app.stable/logs"}, []string{"Qoder", "qoder"}},
 	} {
 		specs = append(specs, aiDataSpec{
-			spec: CatalogSpec{ID: "ai_" + tool.id + "_logs", Category: tool.name, Name: tool.name + " · 诊断日志", Roots: tool.roots, Tier: "safe",
+			spec: CatalogSpec{ID: "ai_" + tool.id + "_logs", Category: tool.name, Name: tool.name + " · 诊断日志", Roots: tool.roots, Tier: tool.tier,
 				Reason:  "超过 30 天的旧诊断日志，只影响回看旧排障记录，新日志会自动生成",
 				Impact:  "只列出日志目录内最多 200 个已识别普通文件；保留最近 30 天、最新一份、latest 指向的文件及仍被打开的日志。不会读取日志内容。",
 				Rebuild: "新日志会重新生成；旧诊断内容不可重建"},
@@ -161,12 +196,13 @@ func buildAICacheSpecs() []aiDataSpec {
 	}{
 		{"codex_runtime", "Codex", "运行资料（仅检查）", []string{"~/Library/Caches/com.openai.codex"}},
 		{"codex_sessions", "Codex", "会话与附件（仅检查）", []string{"~/.codex/sessions", "~/.codex/archived_sessions", "~/.codex/attachments"}},
+		{"codex_workspace_data", "Codex", "工作成果与运行资料（仅检查）", []string{"~/.codex/thread_history_1.sqlite", "~/.codex/visualizations", "~/.codex/plugins", "~/.codex/generated_images", "~/.codex/logs_2.sqlite", "~/.codex/logs_2.sqlite-wal", "~/.codex/computer-use", "~/.codex/cache", "~/.codex/.tmp"}},
 		{"claude_sessions", "Claude Code", "会话与文件历史（仅检查）", []string{"~/.claude/projects", "~/.claude/file-history", "~/.claude/paste-cache"}},
 		{"claude_desktop_sessions", "Claude Desktop", "会话与配置（仅检查）", []string{"~/Library/Application Support/Claude/claude-code-sessions", "~/Library/Application Support/Claude/IndexedDB", "~/Library/Application Support/Claude/Local Storage"}},
 		{"cursor_extensions", "Cursor / Cursor Agent", "已安装扩展（仅检查）", []string{"~/.cursor/extensions"}},
 		{"copilot_sessions", "GitHub Copilot CLI", "会话与配置（仅检查）", []string{"~/.copilot/session-state", "~/.copilot/command-history-state", "~/.copilot/session-store.db"}},
 		{"opencode_sessions", "OpenCode", "会话与快照（仅检查）", []string{"~/.local/share/opencode/opencode.db", "~/.local/share/opencode/opencode.db-wal", "~/.local/share/opencode/snapshot"}},
-		{"gemini_sessions", "Gemini CLI", "会话与配置（仅检查）", []string{"~/.gemini/tmp", "~/.gemini/history", "~/.gemini/antigravity"}},
+		{"gemini_sessions", "Gemini CLI", "会话与配置（仅检查）", []string{"~/.gemini/tmp", "~/.gemini/history", "~/.gemini/antigravity", "~/.gemini/antigravity-cli", "~/.gemini/antigravity-ide", "~/.gemini/antigravity-backup"}},
 		{"windsurf_sessions", "Windsurf", "会话与配置（仅检查）", []string{"~/.codeium/windsurf"}},
 		{"continue_sessions", "Continue", "会话与索引（仅检查）", []string{"~/.continue/sessions", "~/Library/Application Support/Code/User/globalStorage/continue.continue"}},
 		{"cline_sessions", "Cline", "任务与检查点（仅检查）", []string{"~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev"}},
@@ -444,22 +480,14 @@ func (s *Scanner) aiDataCleanupReason(path, root string, entry aiDataSpec, live 
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Nlink > 1 {
 			return "诊断文件与其它路径共享硬链接，保持原状"
 		}
-		entries, err := readDirEntries(root)
-		if err != nil || len(entries) > 1000 {
-			return "无法完整核对日志目录，保持原状"
-		}
 		newer := false
-		for _, candidate := range entries {
-			if !aiDiagnosticName(candidate.Name(), entry.tool) || candidate.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-			other, err := candidate.Info()
-			if err != nil {
-				return "日志时间无法核验，保持原状"
-			}
-			if other.Mode().IsRegular() && other.ModTime().After(info.ModTime()) {
-				newer = true
-			}
+		err := walkAIDiagnosticFiles(root, entry.tool, time.Now().Add(aiDiagnosticReadBudget), func(_ string, other os.FileInfo) bool {
+			newer = other.ModTime().After(info.ModTime())
+			return !newer
+		})
+		if err != nil {
+			recordReadError(root, err)
+			return "无法完整核对日志目录，保持原状"
 		}
 		if keep && !newer {
 			return "最新诊断日志保持原状"
@@ -504,37 +532,100 @@ func (s *Scanner) aiDataCleanupReason(path, root string, entry aiDataSpec, live 
 	return ""
 }
 
+const aiDiagnosticReadBudget = 2 * time.Second
+
+// Only metadata is read; a later ordinary log is enough to prove this one is not the newest.
+func walkAIDiagnosticFiles(root, tool string, deadline time.Time, visit func(string, os.FileInfo) bool) error {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return os.ErrInvalid
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	var pacer fsread.ScanPacer
+	count := 0
+	for {
+		if time.Now().After(deadline) {
+			return context.DeadlineExceeded
+		}
+		items, err := dir.ReadDir(256)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		pacer.Pace()
+		for _, item := range items {
+			count++
+			if count > 100_000 {
+				return errors.New("AI 日志目录核验超过 100000 项上限，保持原状")
+			}
+			if time.Now().After(deadline) {
+				return context.DeadlineExceeded
+			}
+			if item.IsDir() || item.Type()&os.ModeSymlink != 0 || !aiDiagnosticName(item.Name(), tool) {
+				continue
+			}
+			info, err := item.Info()
+			if err != nil {
+				return err
+			}
+			if info.Mode().IsRegular() && !visit(filepath.Join(root, item.Name()), info) {
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+	}
+}
+
 func (s *Scanner) scanAIDiagnosticFiles(entry aiDataSpec, claims *catalogClaims) map[string]any {
 	spec := entry.spec
 	spec.Roots = nil
+	partial := false
 	for _, raw := range entry.spec.Roots {
 		root := s.expand(raw)
-		entries, err := readDirEntries(root)
-		if err != nil {
-			continue
-		}
 		type file struct {
 			path  string
 			bytes int64
 		}
-		var files []file
-		for _, item := range entries {
-			if !aiDiagnosticName(item.Name(), entry.tool) || item.Type()&os.ModeSymlink != 0 {
-				continue
+		files := make([]file, 0, 400)
+		sortFiles := func() {
+			sort.Slice(files, func(left, right int) bool {
+				if files[left].bytes != files[right].bytes {
+					return files[left].bytes > files[right].bytes
+				}
+				return files[left].path < files[right].path
+			})
+		}
+		count := 0
+		err := walkAIDiagnosticFiles(root, entry.tool, time.Now().Add(aiDiagnosticReadBudget), func(path string, info os.FileInfo) bool {
+			count++
+			files = append(files, file{path, allocatedSize(info)})
+			if len(files) == 400 {
+				sortFiles()
+				files = files[:200]
 			}
-			info, err := item.Info()
-			if err == nil && info.Mode().IsRegular() {
-				files = append(files, file{filepath.Join(root, item.Name()), allocatedSize(info)})
+			return true
+		})
+		if err != nil {
+			partial = partial || !os.IsNotExist(err)
+			recordReadError(root, err)
+		}
+		sortFiles()
+		if count > 200 {
+			if err != nil {
+				defer recordReadWarning(root, "AI 日志只列出最多 200 个文件；目录读取失败或核验达到时间／条目上限，其余未计入本次清理候选")
+			} else {
+				defer recordReadWarning(root, "AI 日志只列出最多 200 个文件；其余未计入本次清理候选")
 			}
 		}
-		sort.Slice(files, func(left, right int) bool {
-			if files[left].bytes != files[right].bytes {
-				return files[left].bytes > files[right].bytes
-			}
-			return files[left].path < files[right].path
-		})
 		if len(files) > 200 {
-			defer recordReadWarning(root, "AI 日志只列出最多 200 个文件；其余未计入本次清理候选")
 			files = files[:200]
 		}
 		for _, file := range files {
@@ -544,6 +635,7 @@ func (s *Scanner) scanAIDiagnosticFiles(entry aiDataSpec, claims *catalogClaims)
 	row := s.catalog(spec, claims, nil)
 	if row != nil {
 		row["path"] = entry.spec.Roots[0]
+		row["partial"] = row["partial"] == true || partial
 	}
 	return row
 }

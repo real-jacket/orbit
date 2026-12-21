@@ -18,6 +18,7 @@ var aiVersionSpecs = []aiVersionSpec{
 	{root: ".local/share/claude/versions", launcher: ".local/bin/claude", tool: "Claude Code"},
 	{root: ".local/share/cursor-agent/versions", launcher: ".local/bin/cursor-agent", tool: "Cursor Agent"},
 	{root: ".copilot/pkg/universal", launcher: ".local/bin/copilot", tool: "GitHub Copilot CLI"},
+	{root: ".codex/packages/app-server-daemon/releases", launcher: ".codex/packages/app-server-daemon/current", tool: "Codex", processName: "codex"},
 	{
 		root:   "Library/Application Support/Claude/claude-code",
 		marker: "Library/Application Support/Claude/claude-code-vm/.sdk-version",
@@ -28,6 +29,10 @@ var aiVersionSpecs = []aiVersionSpec{
 		marker: "Library/Application Support/Claude/claude-code-vm/.sdk-version",
 		tool:   "Claude Desktop", processName: "Claude",
 	},
+	{root: "Library/Application Support/Claude-3p/claude-code", marker: "Library/Application Support/Claude-3p/claude-code-vm/.sdk-version", tool: "Claude Desktop", processName: "Claude"},
+	{root: "Library/Application Support/Claude-3p/claude-code-vm", marker: "Library/Application Support/Claude-3p/claude-code-vm/.sdk-version", tool: "Claude Desktop", processName: "Claude"},
+	{root: "Library/Application Support/Claude-Magpie-3p/claude-code", marker: "Library/Application Support/Claude-Magpie-3p/claude-code-vm/.sdk-version", tool: "Claude Desktop", processName: "Claude"},
+	{root: "Library/Application Support/Claude-Magpie-3p/claude-code-vm", marker: "Library/Application Support/Claude-Magpie-3p/claude-code-vm/.sdk-version", tool: "Claude Desktop", processName: "Claude"},
 }
 
 type aiVersion struct {
@@ -100,6 +105,8 @@ func (s *Scanner) versionInventory(spec aiVersionSpec, live bool) []aiVersion {
 			command = strings.TrimSpace(command)
 			if withinPath(command, version.path) || resolved != "" && withinPath(command, resolved) ||
 				spec.launcher != "" && filepath.Base(command) == filepath.Base(spec.launcher) ||
+				spec.tool == "Claude Desktop" && (strings.Contains(command, "/Claude-3p.app/") || strings.Contains(command, "/Claude-Magpie-3p.app/") ||
+					strings.Contains(command, "/Claude Magpie.app/") || filepath.Base(command) == "claude-magpie") ||
 				spec.processName != "" && (strings.EqualFold(filepath.Base(command), spec.processName) || strings.Contains(command, "/"+spec.processName+".app/")) {
 				version.reason = "程序仍在运行或版本占用不明，保持原状"
 				break

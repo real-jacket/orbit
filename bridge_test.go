@@ -362,6 +362,7 @@ func TestDispatchHandlesEveryActionThePagePosts(t *testing.T) {
 func TestMenuBarOperationReceiptsReachHiddenPanel(t *testing.T) {
 	want := map[string]bool{
 		"onNativeProcessQuitResult": true, "onNativeCachePurgeResult": true,
+		"onNativeCachePurgeAuthStatus": true, "onNativeCachePurgeStatus": true,
 		"onNativeTrashResult": true, "onNativeDoctorReport": true,
 		"onNativeCaffeinate": true, "onNativeRuntimeStatus": true,
 		"onNativeRealTelemetry": false,

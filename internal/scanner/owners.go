@@ -26,12 +26,14 @@ const (
 
 var (
 	// The codex CLI only uses ~/.codex; the app's own folders belong to the app alone. The app may ship as ChatGPT.app, so it is matched by bundle id too.
-	codexAppOwner = personalOwner{tool: "Codex", apps: []string{"Codex", "ChatGPT"}, ids: []string{"com.openai.codex"}}
-	codexOwner    = personalOwner{tool: "Codex", apps: codexAppOwner.apps, ids: codexAppOwner.ids, cmds: []string{"codex"}}
-	cursorOwner   = personalOwner{tool: "Cursor", apps: []string{"Cursor"}, ids: []string{cursorBundleID}, cmds: []string{"cursor-agent", "cursor"}}
-	windsurfOwner = personalOwner{tool: "Windsurf", apps: []string{"Windsurf"}, ids: []string{windsurfBundleID}, cmds: []string{"windsurf"}, exts: []string{"codeium.codeium", "codeium.windsurf"}}
-	lmStudioOwner = personalOwner{tool: "LM Studio", apps: []string{"LM Studio"}, ids: []string{"com.lmstudio.lmstudio"}, cmds: []string{"lms"}}
-	continueOwner = personalOwner{tool: "Continue", cmds: []string{"cn"}, exts: []string{"continue.continue"}}
+	codexAppOwner    = personalOwner{tool: "Codex", apps: []string{"Codex", "ChatGPT"}, ids: []string{"com.openai.codex"}}
+	codexOwner       = personalOwner{tool: "Codex", apps: codexAppOwner.apps, ids: codexAppOwner.ids, cmds: []string{"codex"}}
+	cursorOwner      = personalOwner{tool: "Cursor", apps: []string{"Cursor"}, ids: []string{cursorBundleID}, cmds: []string{"cursor-agent", "cursor"}}
+	windsurfOwner    = personalOwner{tool: "Windsurf", apps: []string{"Windsurf"}, ids: []string{windsurfBundleID}, cmds: []string{"windsurf"}, exts: []string{"codeium.codeium", "codeium.windsurf"}}
+	lmStudioOwner    = personalOwner{tool: "LM Studio", apps: []string{"LM Studio"}, ids: []string{"com.lmstudio.lmstudio"}, cmds: []string{"lms"}}
+	antigravityOwner = personalOwner{tool: "Antigravity", apps: []string{"Antigravity"}, ids: []string{"com.google.antigravity"}, cmds: []string{"antigravity", "antigravity-cli", "gemini"}}
+	qoderOwner       = personalOwner{tool: "Qoder", apps: []string{"Qoder"}, ids: []string{"com.qoder.app", "com.qoder.app.stable"}, cmds: []string{"qoder"}}
+	continueOwner    = personalOwner{tool: "Continue", cmds: []string{"cn"}, exts: []string{"continue.continue"}}
 )
 
 // personalOwners is keyed by the home-relative rule path in builtinCleanupProtection.
@@ -39,26 +41,31 @@ var (
 var personalOwners = map[string]personalOwner{
 	".codex":                            codexOwner,
 	"Library/Application Support/Codex": codexAppOwner,
-	"Library/Application Support/com.openai.codex":  codexAppOwner,
-	"Library/Caches/com.openai.codex":               codexAppOwner,
-	".claude":                                       {tool: "Claude Code", apps: []string{"Claude"}, ids: []string{claudeBundleID}, cmds: []string{"claude"}},
-	"Library/Application Support/Claude":            {tool: "Claude", apps: []string{"Claude"}, ids: []string{claudeBundleID}},
-	".cursor":                                       cursorOwner,
-	"Library/Application Support/Cursor":            {tool: "Cursor", apps: []string{"Cursor"}, ids: []string{cursorBundleID}},
-	".copilot":                                      {tool: "GitHub Copilot CLI", cmds: []string{"copilot"}},
-	".gemini":                                       {tool: "Gemini CLI", apps: []string{"Antigravity"}, cmds: []string{"gemini"}},
-	".continue":                                     continueOwner,
-	".codeium":                                      windsurfOwner,
-	"Library/Application Support/Windsurf":          {tool: "Windsurf", apps: []string{"Windsurf"}, ids: []string{windsurfBundleID}, cmds: []string{"windsurf"}},
-	".local/share/opencode":                         {tool: "OpenCode", apps: []string{"OpenCode"}, cmds: []string{"opencode"}, bins: []string{".opencode/bin"}},
-	".lmstudio":                                     lmStudioOwner,
-	"Library/Application Support/LM Studio":         {tool: "LM Studio", apps: []string{"LM Studio"}, ids: []string{"com.lmstudio.lmstudio"}},
-	"Library/Application Support/Trae":              {tool: "Trae", apps: []string{"Trae"}, ids: []string{"com.trae.app"}, cmds: []string{"trae"}},
-	"Library/Application Support/Kiro":              {tool: "Kiro", apps: []string{"Kiro"}, ids: []string{"dev.kiro.desktop"}, cmds: []string{"kiro", "kiro-cli"}},
-	"Library/Application Support/CherryStudio":      {tool: "Cherry Studio", apps: []string{"Cherry Studio"}, ids: []string{"com.kangfenmao.CherryStudio"}},
-	"Library/Application Support/Jan":               {tool: "Jan", apps: []string{"Jan"}, ids: []string{"jan.ai.app"}},
-	"jan":                                           {tool: "Jan", apps: []string{"Jan"}, ids: []string{"jan.ai.app"}},
-	"Library/Application Support/ChatGPT":           {tool: "ChatGPT", apps: []string{"ChatGPT"}, ids: []string{"com.openai.chat"}},
+	"Library/Application Support/com.openai.codex":     codexAppOwner,
+	"Library/Caches/com.openai.codex":                  codexAppOwner,
+	".claude":                                          {tool: "Claude Code", apps: []string{"Claude"}, ids: []string{claudeBundleID}, cmds: []string{"claude"}},
+	"Library/Application Support/Claude":               {tool: "Claude", apps: []string{"Claude"}, ids: []string{claudeBundleID}},
+	"Library/Application Support/Claude-3p":            {tool: "Claude", apps: []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie"}, ids: []string{"ai.usemagpie.claude-desktop"}, cmds: []string{"claude-magpie"}},
+	"Library/Application Support/Claude-Magpie-3p":     {tool: "Claude", apps: []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie"}, ids: []string{"ai.usemagpie.claude-desktop"}, cmds: []string{"claude-magpie"}},
+	"Library/Application Support/Antigravity":          antigravityOwner,
+	"Library/Application Support/com.qoder.app.stable": qoderOwner,
+	".qoder":                                   qoderOwner,
+	".cursor":                                  cursorOwner,
+	"Library/Application Support/Cursor":       {tool: "Cursor", apps: []string{"Cursor"}, ids: []string{cursorBundleID}},
+	".copilot":                                 {tool: "GitHub Copilot CLI", cmds: []string{"copilot"}},
+	".gemini":                                  {tool: "Gemini CLI", apps: []string{"Antigravity"}, cmds: []string{"gemini"}},
+	".continue":                                continueOwner,
+	".codeium":                                 windsurfOwner,
+	"Library/Application Support/Windsurf":     {tool: "Windsurf", apps: []string{"Windsurf"}, ids: []string{windsurfBundleID}, cmds: []string{"windsurf"}},
+	".local/share/opencode":                    {tool: "OpenCode", apps: []string{"OpenCode"}, cmds: []string{"opencode"}, bins: []string{".opencode/bin"}},
+	".lmstudio":                                lmStudioOwner,
+	"Library/Application Support/LM Studio":    {tool: "LM Studio", apps: []string{"LM Studio"}, ids: []string{"com.lmstudio.lmstudio"}},
+	"Library/Application Support/Trae":         {tool: "Trae", apps: []string{"Trae"}, ids: []string{"com.trae.app"}, cmds: []string{"trae"}},
+	"Library/Application Support/Kiro":         {tool: "Kiro", apps: []string{"Kiro"}, ids: []string{"dev.kiro.desktop"}, cmds: []string{"kiro", "kiro-cli"}},
+	"Library/Application Support/CherryStudio": {tool: "Cherry Studio", apps: []string{"Cherry Studio"}, ids: []string{"com.kangfenmao.CherryStudio"}},
+	"Library/Application Support/Jan":          {tool: "Jan", apps: []string{"Jan"}, ids: []string{"jan.ai.app"}},
+	"jan":                                      {tool: "Jan", apps: []string{"Jan"}, ids: []string{"jan.ai.app"}},
+	"Library/Application Support/ChatGPT":      {tool: "ChatGPT", apps: []string{"ChatGPT"}, ids: []string{"com.openai.chat"}},
 	globalStorageRule("rooveterinaryinc.roo-cline"): {tool: "Roo Code", exts: []string{"rooveterinaryinc.roo-cline"}},
 	globalStorageRule("saoudrizwan.claude-dev"):     {tool: "Cline", exts: []string{"saoudrizwan.claude-dev"}},
 	globalStorageRule("continue.continue"):          {tool: "Continue", exts: []string{"continue.continue"}},

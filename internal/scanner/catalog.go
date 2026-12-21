@@ -466,7 +466,7 @@ func (s *Scanner) catalogRoots() []string {
 // the tool that owns some of its roots is no longer installed. Roots whose owner
 // is still installed (or unknown) stay protected paths with their old reason.
 func (s *Scanner) ownerAwareSpec(spec CatalogSpec) CatalogSpec {
-	if spec.Tier != "protected" {
+	if spec.Tier != "protected" || spec.ID == "ai_codex_runtime" || spec.ID == "ai_codex_workspace_data" {
 		return spec
 	}
 	gone := false

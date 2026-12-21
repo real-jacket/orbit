@@ -453,19 +453,35 @@ func openFileSnapshot() func(string) (bool, error) {
 			names = append(names, line[1:])
 		}
 	}
-	if len(names) == 0 {
-		err = fmt.Errorf("lsof 没有返回已打开文件")
+	if err != nil {
+		return func(string) (bool, error) { return true, err }
 	}
-	return func(path string) (bool, error) {
-		if err != nil {
-			return true, err
+	return buildOpenFileMatcher(names)
+}
+
+func buildOpenFileMatcher(names []string) func(string) (bool, error) {
+	exact, ancestors := map[string]struct{}{}, map[string]struct{}{}
+	for _, name := range names {
+		if !filepath.IsAbs(name) {
+			continue
 		}
-		for _, name := range names {
-			if name == path || strings.HasPrefix(name, path+"/") {
-				return true, nil
+		name = filepath.Clean(name)
+		exact[name] = struct{}{}
+		for parent := filepath.Dir(name); parent != name; parent = filepath.Dir(parent) {
+			ancestors[parent] = struct{}{}
+			if parent == string(filepath.Separator) {
+				break
 			}
 		}
-		return false, nil
+	}
+	return func(path string) (bool, error) {
+		if len(exact) == 0 {
+			return true, fmt.Errorf("lsof 没有返回已打开文件")
+		}
+		path = filepath.Clean(path)
+		_, inExact := exact[path]
+		_, inAncestors := ancestors[path]
+		return inExact || inAncestors, nil
 	}
 }
 
@@ -475,7 +491,7 @@ type aiInstall struct{ commands, apps []string }
 var aiInstallSpecs = map[string]aiInstall{
 	"Codex":                 {[]string{"codex"}, []string{"Codex"}},
 	"Claude Code":           {[]string{"claude"}, []string{"Claude"}},
-	"Claude Desktop":        {nil, []string{"Claude"}},
+	"Claude Desktop":        {nil, []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie"}},
 	"Cursor / Cursor Agent": {[]string{"cursor-agent", "cursor"}, []string{"Cursor"}},
 	"Cursor Agent":          {[]string{"cursor-agent", "cursor"}, []string{"Cursor"}},
 	"Cursor":                {[]string{"cursor-agent", "cursor"}, []string{"Cursor"}},
@@ -486,6 +502,9 @@ var aiInstallSpecs = map[string]aiInstall{
 	"Kiro":                  {[]string{"kiro", "kiro-cli"}, []string{"Kiro"}},
 	"Cherry Studio":         {nil, []string{"Cherry Studio"}},
 	"Jan":                   {nil, []string{"Jan"}},
+	"Antigravity":           {[]string{"antigravity", "antigravity-cli", "gemini"}, []string{"Antigravity"}},
+	"Qoder":                 {[]string{"qoder"}, []string{"Qoder"}},
+	"T3 Code":               {[]string{"t3code"}, []string{"T3 Code", "T3 Code (Alpha)"}},
 	"GitHub Copilot CLI":    {[]string{"copilot"}, nil},
 	"Gemini CLI":            {[]string{"gemini"}, nil},
 	"OpenCode":              {[]string{"opencode"}, nil},

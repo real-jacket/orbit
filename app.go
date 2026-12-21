@@ -81,6 +81,7 @@ func restoreFromBackground() {
 func quitAppCompletely() {
 	allowQuit.Store(true)
 	quitting.Store(true)
+	closeFileCachePurgeSession()
 	mygo.App.Quit()
 }
 
@@ -151,6 +152,7 @@ func run() {
 			return
 		}
 		quitting.Store(true)
+		closeFileCachePurgeSession()
 	})
 
 	mygo.App.WhenReady(buildUI)
@@ -165,6 +167,11 @@ func buildUI() {
 	fillBuildInfo()
 	initLanguage()
 	createTray()
+	mygo.Screen.OnDisplaysChanged(func() {
+		if w := flyoutWindow.Load(); !quitting.Load() && w != nil && !w.IsDestroyed() && w.IsVisible() {
+			repositionFlyout(w, false)
+		}
+	})
 	startExternalChangeWatch()
 
 	// Main window. The Swift app used a full-size content view with a
@@ -202,6 +209,7 @@ func buildUI() {
 		pushRealTelemetryNow()
 		pushRealSystemScanNow()
 		pushRuntimeStatus("", false)
+		requestCachePurgeAuthStatus()
 	})
 
 	// The page's first paint should already sit on the right background,
@@ -249,18 +257,24 @@ func toggleFlyout() {
 	w := flyoutWindow.Load()
 	if w != nil && !w.IsDestroyed() {
 		if w.IsVisible() {
-			w.Hide()
-			return
+			cursor, displays, primary := mygo.Screen.CursorScreenPoint(), mygo.Screen.Displays(), mygo.Screen.PrimaryDisplay()
+			current := selectFlyoutDisplay(w.Bounds(), cursor, displays, primary, false)
+			target := selectFlyoutDisplay(mygo.Rectangle{}, cursor, displays, primary, true)
+			if current.ID == target.ID {
+				w.Hide()
+				return
+			}
 		}
 	}
-	showFlyout()
+	showFlyout(true)
 }
 
-func showFlyout() {
-	w, fresh := ensureFlyout()
+func showFlyout(fromTrayClick bool) {
+	w, fresh := ensureFlyout(fromTrayClick)
 	if w == nil {
 		return
 	}
+	repositionFlyout(w, fromTrayClick)
 	w.Show()
 	w.SetTitle(appName + " " + L("菜单栏工具", "Menu bar panel"))
 	w.Focus()
@@ -271,22 +285,28 @@ func showFlyout() {
 	pushRealTelemetryNow()
 	pushCachedSystemScan(w.Page())
 	pushCaffeinateState(currentCaffeinateActive())
+	requestCachePurgeAuthStatus()
 }
 
 // ensureFlyout retains the focusable panel across outside clicks so drafts and
 // pending receipts survive. fresh reports a new page that has not loaded yet.
-func ensureFlyout() (panel *mygo.Window, fresh bool) {
+func ensureFlyout(fromTrayClick bool) (panel *mygo.Window, fresh bool) {
 	if w := flyoutWindow.Load(); w != nil && !w.IsDestroyed() {
 		return w, false
 	}
 	if trayItem == nil {
 		return nil, false
 	}
+	trayRect, cursor := trayItem.Bounds(), mygo.Screen.CursorScreenPoint()
+	display := selectFlyoutDisplay(trayRect, cursor, mygo.Screen.Displays(), mygo.Screen.PrimaryDisplay(), fromTrayClick)
+	r := computeFlyoutRect(trayRect, cursor, display, fromTrayClick)
 	panel = mygo.NewFlyout(mygo.FlyoutOptions{
 		Tray:         trayItem,
 		URL:          "/?mode=menubar",
-		Width:        420,
-		Height:       680,
+		Width:        r.Width,
+		Height:       r.Height,
+		Gap:          flyoutGap,
+		Shadow:       true,
 		Placement:    mygo.PlacementBottom,
 		Focusable:    true,
 		Hidden:       true,
@@ -301,6 +321,7 @@ func ensureFlyout() (panel *mygo.Window, fresh bool) {
 		pushCaffeinateState(currentCaffeinateActive())
 		syncThemeAppearance()
 		pushFlyoutLanguage(language())
+		requestCachePurgeAuthStatus()
 	})
 	panel.OnClose(func(e *mygo.CloseEvent) {
 		if quitting.Load() {
@@ -379,7 +400,7 @@ func buildApplicationMenu() *mygo.Menu {
 		{
 			Label: L("工具", "Tools"),
 			Submenu: []*mygo.MenuItem{
-				{Label: L("菜单栏工具", "Menu bar panel"), Click: func(*mygo.MenuItem, *mygo.Window) { showFlyout() }},
+				{Label: L("菜单栏工具", "Menu bar panel"), Click: func(*mygo.MenuItem, *mygo.Window) { showFlyout(false) }},
 				{Label: L("运行与权限", "Runtime and permissions"), Click: func(*mygo.MenuItem, *mygo.Window) { showMainWindow("openRuntimePanel();") }},
 			},
 		},
