@@ -7,7 +7,8 @@
 #   make vet        run the Go static checker
 #   make dev        run the MyGo dev server (live reload)
 #   make app        package the .app bundle and a .dmg into build/
-#   make check      vet + test, the same gate CI runs
+#   make check      vet + test, the quick local gate
+#   make ci         run the full GitHub CI gate locally before release
 #   make clean      remove build products
 #
 # Override the toolchain when needed, e.g. in a restricted sandbox:
@@ -40,7 +41,7 @@ GO       ?= go
 MYGO     ?= $(if $(shell command -v mygo 2>/dev/null),mygo,$(GO) run github.com/egoist/mygo/cmd/mygo@v0.6.4)
 NODE     ?= node
 
-.PHONY: all build run run-raw test test-ui-webkit vet dev app app-nodmg generate set-version doctor check clean help mole-sync
+.PHONY: all build run run-raw test test-ui-webkit vet dev app app-nodmg generate set-version doctor check ci clean help mole-sync
 
 all: build
 
@@ -106,8 +107,12 @@ set-version:
 doctor:
 	$(MYGO) doctor
 
-## Vet and test — the same gate CI enforces.
+## Vet and test — quick local gate.
 check: vet test
+
+## Mirror .github/workflows/ci.yml locally (gofmt, vet, generate, test, race, WebKit, bundle).
+ci:
+	GO="$(GO)" NODE="$(NODE)" bash scripts/check-ci.sh
 
 ## Remove build products.
 clean:

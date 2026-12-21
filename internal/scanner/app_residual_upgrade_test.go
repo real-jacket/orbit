@@ -113,11 +113,11 @@ func TestAppResidualScanIncludesEmbeddedBundlesAndMacOSLocations(t *testing.T) {
 		"Library/Application Support/CrashReporter/ExampleLauncher_2026.plist":  "cache",
 		"Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/org.example.product.sfl4": "cache",
 		"Library/Autosave Information/Untitled org.example.product.document":                                                                  "config",
-		"Library/QuickLook/Example.qlgenerator":                                                                                               "config",
-		"Library/Spotlight/Example.mdimporter":                                                                                                "config",
-		"Library/Internet Plug-Ins/Example.plugin":                                                                                            "config",
-		"Library/Screen Savers/Example.saver":                                                                                                 "config",
-		"Library/Input Methods/Example.app":                                                                                                   "config",
+		"Library/QuickLook/Example.qlgenerator":    "config",
+		"Library/Spotlight/Example.mdimporter":     "config",
+		"Library/Internet Plug-Ins/Example.plugin": "config",
+		"Library/Screen Savers/Example.saver":      "config",
+		"Library/Input Methods/Example.app":        "config",
 	}
 	for rel := range want {
 		path := filepath.Join(s.home, rel)
