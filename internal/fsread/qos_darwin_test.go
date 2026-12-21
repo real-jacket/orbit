@@ -9,6 +9,15 @@ import (
 )
 
 func TestBackgroundPriorityChangesAndRestoresDarwinThread(t *testing.T) {
+	testDarwinThreadPriority(t, qosBackground, WithBackgroundPriority)
+}
+
+func TestUtilityPriorityChangesAndRestoresDarwinThread(t *testing.T) {
+	testDarwinThreadPriority(t, qosUtility, WithUtilityPriority)
+}
+
+func testDarwinThreadPriority(t *testing.T, wantQOS uint32, run func(func())) {
+	t.Helper()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if !loadBackgroundAPI() {
@@ -36,16 +45,16 @@ func TestBackgroundPriorityChangesAndRestoresDarwinThread(t *testing.T) {
 	qos, relative, io := read()
 	check := func() {
 		actual, _, actualIO := read()
-		if actual != qosBackground || actualIO != iopolPassive {
-			t.Fatalf("background priority = %x/%d", actual, actualIO)
+		if actual != wantQOS || actualIO != iopolPassive {
+			t.Fatalf("thread priority = %x/%d, want %x/%d", actual, actualIO, wantQOS, iopolPassive)
 		}
 	}
-	WithBackgroundPriority(func() {
+	run(func() {
 		check()
 		qosBefore, ioBefore := qosCalls, ioCalls
-		WithBackgroundPriority(check)
+		run(check)
 		if qosCalls != qosBefore || ioCalls != ioBefore {
-			t.Fatal("nested background priority made redundant native setter calls")
+			t.Fatal("nested priority wrapper made redundant native setter calls")
 		}
 		check()
 	})
@@ -62,7 +71,7 @@ func TestBackgroundPriorityChangesAndRestoresDarwinThread(t *testing.T) {
 				t.Error("panic was lost")
 			}
 		}()
-		WithBackgroundPriority(func() { check(); panic("priority unwind") })
+		run(func() { check(); panic("priority unwind") })
 	}()
 	assertRestored()
 }

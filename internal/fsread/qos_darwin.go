@@ -11,6 +11,7 @@ import (
 
 const (
 	qosBackground = 0x09
+	qosUtility    = 0x11
 	iopolDisk     = 0
 	iopolThread   = 1
 	iopolPassive  = 2
@@ -57,6 +58,16 @@ func loadBackgroundAPI() bool {
 
 // WithBackgroundPriority changes only this worker thread, then restores it even on panic.
 func WithBackgroundPriority(fn func()) {
+	withThreadPriority(qosBackground, fn)
+}
+
+// WithUtilityPriority runs user-initiated long analysis at QOS_CLASS_UTILITY + IOPOL_PASSIVE,
+// yielding CPU and disk I/O to foreground apps without background-tier cold-cache throttling.
+func WithUtilityPriority(fn func()) {
+	withThreadPriority(qosUtility, fn)
+}
+
+func withThreadPriority(targetQOS uint32, fn func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if !loadBackgroundAPI() {
@@ -67,8 +78,8 @@ func WithBackgroundPriority(fn func()) {
 	var relative int32
 	qosKnown := backgroundAPI.getQOS(backgroundAPI.self(), &qos, &relative) == 0
 	io := backgroundAPI.getIO(iopolDisk, iopolThread)
-	qosChanged := qosKnown && (qos != qosBackground || relative != 0) && backgroundAPI.setQOS(qosBackground, 0) == 0
-	// XNU permanently opts out of QoS for explicit THROTTLE; background QoS throttles I/O and permits PASSIVE.
+	qosChanged := qosKnown && (qos != targetQOS || relative != 0) && backgroundAPI.setQOS(targetQOS, 0) == 0
+	// XNU permanently opts out of QoS for explicit THROTTLE; PASSIVE still yields disk I/O to foreground apps.
 	ioChanged := io >= 0 && io != iopolPassive && backgroundAPI.setIO(iopolDisk, iopolThread, iopolPassive) == 0
 	defer func() {
 		if ioChanged {

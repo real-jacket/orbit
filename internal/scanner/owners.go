@@ -34,6 +34,7 @@ var (
 	antigravityOwner = personalOwner{tool: "Antigravity", apps: []string{"Antigravity"}, ids: []string{"com.google.antigravity"}, cmds: []string{"antigravity", "antigravity-cli", "gemini"}}
 	qoderOwner       = personalOwner{tool: "Qoder", apps: []string{"Qoder"}, ids: []string{"com.qoder.app", "com.qoder.app.stable"}, cmds: []string{"qoder"}}
 	continueOwner    = personalOwner{tool: "Continue", cmds: []string{"cn"}, exts: []string{"continue.continue"}}
+	deepseekOwner    = personalOwner{tool: "DeepSeek Harness", apps: []string{"DeepSeek Harness"}, ids: []string{"com.deepseek.dsh"}}
 )
 
 // personalOwners is keyed by the home-relative rule path in builtinCleanupProtection.
@@ -47,6 +48,7 @@ var personalOwners = map[string]personalOwner{
 	"Library/Application Support/Claude":               {tool: "Claude", apps: []string{"Claude"}, ids: []string{claudeBundleID}},
 	"Library/Application Support/Claude-3p":            {tool: "Claude", apps: []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie"}, ids: []string{"ai.usemagpie.claude-desktop"}, cmds: []string{"claude-magpie"}},
 	"Library/Application Support/Claude-Magpie-3p":     {tool: "Claude", apps: []string{"Claude", "Claude-3p", "Claude-Magpie-3p", "Claude Magpie"}, ids: []string{"ai.usemagpie.claude-desktop"}, cmds: []string{"claude-magpie"}},
+	"Library/Application Support/@deepseek-ai":         deepseekOwner,
 	"Library/Application Support/Antigravity":          antigravityOwner,
 	"Library/Application Support/com.qoder.app.stable": qoderOwner,
 	".qoder":                                qoderOwner,

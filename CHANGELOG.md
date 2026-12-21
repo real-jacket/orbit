@@ -9,8 +9,10 @@
 - **AI 清理专项覆盖与性能升级**：
   - 接通 `14 / 30 / 90` 天 AI 会话保留期 UI 切换开关（保留每项目最新 5 个会话，移入废纸篓可还原）；
   - 拆分 `Codex`（Sparkle `Installation` / `PersistentDownloads`）、`Claude Desktop`、`Antigravity`、`Qoder`、`T3 Code` 的更新暂存缓存为独立「需确认」审查项（默认不勾选），不再被宽泛只读目录吞没；
-  - 补齐 `Antigravity`、`Qoder` 缓存与诊断日志、`Codex` daemon 版本（`~/.codex/packages/app-server-daemon/releases`）、`Claude Desktop` 变体（`Claude-3p` / `Claude-Magpie-3p`、`Claude Magpie`）识别与运行守卫，并将 `~/.codex` 的 `.tmp`、数据库、插件与生成图片等大目录纳入只读仅检查统计；
+  - 补齐 `Antigravity`、`Qoder`、`DeepSeek Harness`、`Ollama` 桌面及 `Claude-3p` / `Claude-Magpie-3p` 缓存、诊断日志、`Codex` daemon 版本（`~/.codex/packages/app-server-daemon/releases`）与 `Claude Magpie` 识别和运行守卫，并将 `~/.codex` 的 `.tmp`、数据库、插件与生成图片及 `PyTorch` / `Whisper` / `ModelScope` 模型目录纳入只读仅检查统计（SQLite / `-wal` 仅提示工具自带整理，不直接删库）；
+  - 新增本地模型孤立碎片与中断下载残留安全审查（默认不勾选）：支持 `Ollama` 完整核验 `manifests` 引用（fail-closed）后的未引用孤立 blob / `*-partial`、`Hugging Face` 标准仓库 `blobs/*.incomplete` 及 `LM Studio` 四层内 `.incomplete` / `.part` / `.partial` / `.downloading` 残留清理，零双计且在移入废纸篓边界实时二次复核；
   - 将 AI 诊断日志目录核验由 `1,000` 条目硬拒升级为 `os.Open + ReadDir(256)` 有界流式扫描（保留单根 200 条候选与告警契约）；将 `openFileSnapshot()` 改为 `exact + ancestors` 哈希索引以降低扫描期 CPU 开销。
+- **空间分析冷盘响应与本地 CI 镜像**：用户主动触发的「空间分析」改为 `QOS_CLASS_UTILITY` + `IOPOL_PASSIVE`（`4–6` 并发），继续向其他前台应用让出 CPU 与磁盘 I/O 的同时消除冷缓存多 Xcode 树的 4 倍退化；新增 `scripts/check-ci.sh` 与 `make ci` 以便发布前 1:1 本地复刻 GitHub CI 校验。
 
 ### 修复
 

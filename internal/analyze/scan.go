@@ -87,8 +87,8 @@ const (
 	largeFileThreshold = 100 << 20
 	maxLargeFiles      = 50
 
-	minWorkers = 2
-	maxWorkers = 4
+	minWorkers = 4
+	maxWorkers = 6
 
 	// cancelCheckEvery is how many entries a directory worker processes
 	// between ctx checks. Checking ctx.Err() per entry would add a lock to
@@ -239,7 +239,7 @@ func ScanTree(ctx context.Context, opts ScanOptions) (*Node, *ScanStats, error) 
 	for i := 0; i < workers; i++ {
 		go func() {
 			defer group.Done()
-			fsread.WithBackgroundPriority(func() { scanner.worker(queue) })
+			fsread.WithUtilityPriority(func() { scanner.worker(queue) })
 		}()
 	}
 	group.Wait()
@@ -427,9 +427,10 @@ type treeScanner struct {
 	lastReportAt    time.Time
 }
 
-// Leave CPU and filesystem capacity for foreground applications.
+// Leave CPU and filesystem capacity for foreground applications while keeping
+// user-initiated disk analysis responsive on cold APFS trees.
 func workerCount() int {
-	workers := runtime.GOMAXPROCS(0) / 3
+	workers := runtime.GOMAXPROCS(0) / 2
 	if workers < minWorkers {
 		workers = minWorkers
 	}

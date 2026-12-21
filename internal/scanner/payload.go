@@ -3,6 +3,7 @@ package scanner
 import (
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/mymoles/mole-studio/internal/fsread"
 	"github.com/mymoles/mole-studio/internal/power"
@@ -139,6 +140,9 @@ func (s *Scanner) scanView() *Scanner {
 	view.openSnapshot = func(path string) (bool, error) { return snapshot()(path) }
 	view.runningAppSnapshot = sync.OnceValues(func() ([]appOwner, error) { return view.runningAppOwners(true) })
 	view.aiDataSpecsOnce = sync.OnceValue(view.resolveAIDataSpecs)
+	view.ollamaRefsOnce = sync.OnceValues(func() (map[string]bool, error) {
+		return readOllamaReferences(view.home, time.Now().Add(aiModelReadBudget))
+	})
 	return view
 }
 

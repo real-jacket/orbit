@@ -393,6 +393,8 @@ func (s *Scanner) scanAICaches() []map[string]any {
 	items := s.scanAIVersions(claims)
 	// Before the protected session rows, so their measured bytes exclude these units.
 	items = append(items, s.scanAISessions(claims)...)
+	// Precise remnants claim their bytes before the protected model overviews.
+	items = append(items, s.scanAIModels(claims)...)
 	for _, entry := range s.aiDataSpecs() {
 		var row map[string]any
 		if entry.logFiles {
@@ -466,7 +468,7 @@ func (s *Scanner) catalogRoots() []string {
 // the tool that owns some of its roots is no longer installed. Roots whose owner
 // is still installed (or unknown) stay protected paths with their old reason.
 func (s *Scanner) ownerAwareSpec(spec CatalogSpec) CatalogSpec {
-	if spec.Tier != "protected" || spec.ID == "ai_codex_runtime" || spec.ID == "ai_codex_workspace_data" {
+	if spec.Tier != "protected" || spec.ID == "ai_codex_runtime" || spec.ID == "ai_codex_workspace_data" || strings.HasSuffix(spec.ID, "_models") {
 		return spec
 	}
 	gone := false

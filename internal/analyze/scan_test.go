@@ -19,7 +19,7 @@ func TestWorkerCountLeavesCapacityForForegroundApps(t *testing.T) {
 	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	for _, cores := range []int{1, 2, 4, 6, 9, 12, 32, 128} {
 		runtime.GOMAXPROCS(cores)
-		want := min(max(2, cores/3), 4)
+		want := min(max(4, cores/2), 6)
 		if got := workerCount(); got != want {
 			t.Errorf("%d available cores: %d workers, want %d", cores, got, want)
 		}

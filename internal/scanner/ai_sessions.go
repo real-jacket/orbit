@@ -502,6 +502,8 @@ var aiInstallSpecs = map[string]aiInstall{
 	"Kiro":                  {[]string{"kiro", "kiro-cli"}, []string{"Kiro"}},
 	"Cherry Studio":         {nil, []string{"Cherry Studio"}},
 	"Jan":                   {nil, []string{"Jan"}},
+	"DeepSeek Harness":      {nil, []string{"DeepSeek Harness"}},
+	"Ollama":                {[]string{"ollama"}, []string{"Ollama"}},
 	"Antigravity":           {[]string{"antigravity", "antigravity-cli", "gemini"}, []string{"Antigravity"}},
 	"Qoder":                 {[]string{"qoder"}, []string{"Qoder"}},
 	"T3 Code":               {[]string{"t3code"}, []string{"T3 Code", "T3 Code (Alpha)"}},

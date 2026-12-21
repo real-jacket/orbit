@@ -77,8 +77,12 @@ var (
 			{".codeium", "Windsurf 会话、工作成果与配置保持原状"},
 			{".local/share/opencode", "OpenCode 会话数据库、快照与工作成果保持原状"},
 			{".lmstudio", "LM Studio 模型与个人资料保持原状"},
+			{".lmstudio/models", "本地模型与共享资源保持原状"},
 			{".cache/lm-studio/models", "本地模型与共享资源保持原状"},
 			{".cache/huggingface", "共享模型缓存只检查，请使用模型管理工具按修订处理"},
+			{".cache/torch", "本地模型与共享资源保持原状"},
+			{".cache/whisper", "本地模型与共享资源保持原状"},
+			{".cache/modelscope", "本地模型与共享资源保持原状"},
 			{".ollama", "本地模型与运行资料保持原状"},
 			{".t3", "T3 Code 任务历史与凭据保持原状"},
 			{"Library/Application Support/t3code-v2", "T3 Code 登录、站点数据与个人资料保持原状"},
@@ -90,6 +94,7 @@ var (
 			{"Library/Application Support/Claude", "Claude 会话与个人资料保持原状"},
 			{"Library/Application Support/Claude-3p", "Claude 会话与个人资料保持原状"},
 			{"Library/Application Support/Claude-Magpie-3p", "Claude 会话与个人资料保持原状"},
+			{"Library/Application Support/@deepseek-ai", "DeepSeek Harness 会话、配置与凭据保持原状"},
 			{"Library/Application Support/Antigravity", "Antigravity 项目与个人资料保持原状"},
 			{"Library/Application Support/com.qoder.app.stable", "Qoder 会话、项目资料与凭据保持原状"},
 			{"Library/Application Support/Cursor", "Cursor 项目与个人资料保持原状"},
@@ -177,6 +182,10 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 		return Protection{}, false
 	}
 	if _, _, known := aiCleanupData(path, home); known || aiSessionShape(path, home) {
+		return Protection{}, false
+	}
+	// Model roots stay protected; only exact file shapes get the independent check below.
+	if _, _, known := aiModelFile(path, home); known {
 		return Protection{}, false
 	}
 	// Ported from tw93/Mole V1.72.0 lib/core/app_protection.sh should_protect_path
@@ -386,6 +395,9 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 	}
 	if reason, known := s.aiSessionCleanupReason(path, live); known {
 		return reason
+	}
+	if entry, root, known := aiModelFile(path, s.home); known {
+		return s.aiModelCleanupReason(path, root, entry, live)
 	}
 	if entry, root, known := aiCleanupData(path, s.home); known {
 		return s.aiDataCleanupReason(path, root, entry, live)

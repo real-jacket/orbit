@@ -97,6 +97,8 @@ func buildAICacheSpecs() []aiDataSpec {
 		{"jan", "Jan", "Jan", "Jan", []string{"Jan", "jan"}},
 		{"antigravity", "Antigravity", "Antigravity", "com.google.antigravity", []string{"Antigravity"}},
 		{"qoder", "Qoder", "com.qoder.app.stable", "", []string{"Qoder"}},
+		{"deepseek", "DeepSeek Harness", "@deepseek-ai/dsh-desktop", "", []string{"DeepSeek Harness"}},
+		{"ollama", "Ollama", "", "com.ollama.ollama", []string{"Ollama", "ollama"}},
 	} {
 		var roots []string
 		if tool.cache != "" {
@@ -117,9 +119,21 @@ func buildAICacheSpecs() []aiDataSpec {
 			for _, name := range []string{"Cache", "Code Cache", "GPUCache", "DawnWebGPUCache", "DawnGraphiteCache"} {
 				roots = append(roots, "~/Library/Application Support/com.qoder.app.stable/Partitions/qoder-browser/"+name)
 			}
+		case "deepseek":
+			for _, name := range []string{"DawnGraphiteCache", "DawnWebGPUCache"} {
+				roots = append(roots, "~/Library/Application Support/"+tool.support+"/"+name)
+			}
 		}
-		for _, name := range []string{"Cache", "Code Cache", "GPUCache", "GraphiteDawnCache", "GPUPersistentCache"} {
-			roots = append(roots, "~/Library/Application Support/"+tool.support+"/"+name)
+		supports := []string{tool.support}
+		if tool.id == "claude" {
+			supports = append(supports, "Claude-3p", "Claude-Magpie-3p")
+		}
+		for _, support := range supports {
+			if support != "" {
+				for _, name := range []string{"Cache", "Code Cache", "GPUCache", "GraphiteDawnCache", "GPUPersistentCache"} {
+					roots = append(roots, "~/Library/Application Support/"+support+"/"+name)
+				}
+			}
 		}
 		if tool.id == "codex" {
 			for _, name := range []string{"Cache", "Code Cache", "GPUCache"} {
@@ -211,12 +225,21 @@ func buildAICacheSpecs() []aiDataSpec {
 		{"huggingface_models", "Hugging Face", "模型资源（仅检查）", []string{"~/.cache/huggingface"}},
 		{"ollama_models", "Ollama", "模型资源（仅检查）", []string{"~/.ollama/models"}},
 		{"lmstudio_models", "LM Studio", "模型资源（仅检查）", []string{"~/.lmstudio/models", "~/.cache/lm-studio/models"}},
+		{"pytorch_models", "PyTorch", "模型资源（仅检查）", []string{"~/.cache/torch"}},
+		{"whisper_models", "Whisper", "模型资源（仅检查）", []string{"~/.cache/whisper"}},
+		{"modelscope_models", "ModelScope", "模型资源（仅检查）", []string{"~/.cache/modelscope"}},
 	} {
+		spec := CatalogSpec{ID: "ai_" + tool.id, Category: tool.name, Name: tool.name + " · " + strings.TrimSuffix(tool.band, "（仅检查）"), Roots: tool.roots, Tier: "protected",
+			Reason:  "会话、历史、扩展或模型：可能仍被恢复或共享使用，不能凭年龄或目录名判断可删，只做检查",
+			Impact:  "这里只测量已识别路径，不读取会话或凭据内容。会话、任务历史、文件历史、快照、索引、扩展和模型可能被恢复或共享使用，不以年龄或目录名推断可删除。",
+			Rebuild: "由对应工具管理；历史和工作成果不能按缓存重建"}
+		switch tool.id {
+		case "codex_workspace_data", "copilot_sessions", "opencode_sessions":
+			spec.Reason = "数据库本体与 -wal 日志不能按缓存直接删除；如需瘦身，请在工具退出后使用工具自带整理功能。这里只检查，不自动操作数据库。"
+			spec.Impact = "这里只测量已识别路径，不读取会话或凭据内容，也不自动操作数据库。数据库本体与 -wal 日志不能按缓存直接删除；如需瘦身，请在工具退出后使用工具自带整理功能。"
+		}
 		specs = append(specs, aiDataSpec{
-			spec: CatalogSpec{ID: "ai_" + tool.id, Category: tool.name, Name: tool.name + " · " + strings.TrimSuffix(tool.band, "（仅检查）"), Roots: tool.roots, Tier: "protected",
-				Reason:  "会话、历史、扩展或模型：可能仍被恢复或共享使用，不能凭年龄或目录名判断可删，只做检查",
-				Impact:  "这里只测量已识别路径，不读取会话或凭据内容。会话、任务历史、文件历史、快照、索引、扩展和模型可能被恢复或共享使用，不以年龄或目录名推断可删除。",
-				Rebuild: "由对应工具管理；历史和工作成果不能按缓存重建"},
+			spec: spec,
 			tool: tool.name, band: tool.band,
 		})
 	}
@@ -360,11 +383,9 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 					resolved = append(resolved, raw)
 					continue
 				}
+				// Hidden resources also occupy model storage; this overview never authorizes removal.
 				var rootModels []string
 				for _, pub := range publishers {
-					if isHidden(pub.Name()) {
-						continue
-					}
 					if !pub.IsDir() {
 						rootModels = append(rootModels, raw+"/"+pub.Name())
 						continue
@@ -374,15 +395,8 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 						rootModels = append(rootModels, raw+"/"+pub.Name())
 						continue
 					}
-					added := false
 					for _, repo := range repos {
-						if !isHidden(repo.Name()) {
-							rootModels = append(rootModels, raw+"/"+pub.Name()+"/"+repo.Name())
-							added = true
-						}
-					}
-					if !added {
-						rootModels = append(rootModels, raw+"/"+pub.Name())
+						rootModels = append(rootModels, raw+"/"+pub.Name()+"/"+repo.Name())
 					}
 				}
 				if len(rootModels) > 0 && len(rootModels) <= 200 {

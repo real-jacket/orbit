@@ -96,6 +96,14 @@ for (const file of goFiles(root)) {
 
 // ---- 3. finished sentences through t() ----
 const cases = [
+  ['Ollama · 孤立模型碎片', 'Ollama · Orphaned model fragments'],
+  ['Hugging Face · 中断下载残留', 'Hugging Face · Interrupted downloads'],
+  ['LM Studio · 中断下载残留', 'LM Studio · Interrupted downloads'],
+  ['DeepSeek Harness · 可重建缓存', 'DeepSeek Harness · Rebuildable caches'],
+  ['PyTorch · 模型资源', 'PyTorch · Model files'],
+  ['Whisper · 模型资源', 'Whisper · Model files'],
+  ['ModelScope · 模型资源', 'ModelScope · Model files'],
+  ['Ollama manifest 引用无法完整核验，模型碎片保持原状', 'Ollama manifest references cannot be fully verified; model fragments will be kept'],
   ['白名单排除：/Users/x/Library', 'Excluded by whitelist: /Users/x/Library'],
   ['3 个文件 · 1 个路径', '3 files · 1 path'],
   ['1 个文件 · 12 个路径', '1 file · 12 paths'],

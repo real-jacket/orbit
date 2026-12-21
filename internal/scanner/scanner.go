@@ -53,6 +53,8 @@ type Scanner struct {
 	runningAppSnapshot func() ([]appOwner, error)
 	// Per-scan resolved AI data specs (model dirs and preview partitions).
 	aiDataSpecsOnce func() []aiDataSpec
+	// Manifest contents are shared only within a scan; live checks reread them.
+	ollamaRefsOnce func() (map[string]bool, error)
 	// whitelistFrozen is set on scan-scoped views after BuildFullScanPayload refreshes
 	// the whitelist once, avoiding repeated disk reads across hundreds of display checks.
 	whitelistFrozen bool

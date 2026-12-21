@@ -500,6 +500,9 @@ func TestAIWorktreesAreReadOnlyEvenWithUncommittedContent(t *testing.T) {
 func writeWhitelist(t *testing.T, home string, lines ...string) {
 	t.Helper()
 	path := filepath.Join(home, ".config", "mole", "whitelist")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatalf("WriteFile(%s): %v", path, err)
 	}
