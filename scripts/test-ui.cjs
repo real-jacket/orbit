@@ -11,9 +11,10 @@ const i18nSource = fs.readFileSync(path.join(__dirname, '../Resources/src-ui/i18
 const createContext = vm.createContext;
 vm.createContext = sandbox => { const c = createContext(sandbox); vm.runInContext(i18nSource, c); return c; };
 const context = vm.createContext({
-  STATE: { uninstallMode: 'standard', cleanGroups: [], appsList: [], orphanLeftoversList: [] },
+  STATE: { scanCompleted: true, uninstallMode: 'standard', cleanGroups: [], appsList: [], orphanLeftoversList: [] },
   persistState() {}, updateSidebarBadges() {}, renderModule() {},
   absolutePath(value) { return value; }, showToast() {},
+  editedAppSelections: new Set(), failedAppIcons: new Set(),
   pendingTrashRequests: new Map(), pendingRestoreRequests: new Map(),
 });
 context.window = context;
@@ -33,7 +34,7 @@ function loadCallback(name, target = context) {
   assert.ok(start >= 0, `${name} exists`);
   vm.runInContext(script.slice(start, script.indexOf('\n};', start) + 4), target);
 }
-['selectedSubpaths', 'selectedSizeGb', 'toggleSubpathCheck', 'toggleAppSubpathCheck', 'toggleOrphanSubpathCheck', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'buildCleanEntries'].forEach(name => load(name));
+['selectedSubpaths', 'selectedSizeGb', 'toggleSubpathCheck', 'toggleAppSubpathCheck', 'toggleOrphanSubpathCheck', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'markSubpathsMoved', 'buildCleanEntries'].forEach(name => load(name));
 
 const app = { id: 'example', appPath: '/Applications/Example.app', checked: true, keepPersonal: true, subpaths: [
   { path: '/Applications/Example.app', kind: 'app', checked: false, sizeGb: 2 },
@@ -74,6 +75,7 @@ assert.equal(group.checked, false, 'deselecting every leftover cannot fall back 
 
 context.STATE.module = 'software';
 context.STATE.softwarePanelMode = 'apps';
+context.STATE.scanCompleted = false;
 assert.equal(vm.runInContext('buildCleanEntries()', context), undefined, 'persisted scan results cannot authorize removal');
 context.STATE.scanRunning = true;
 assert.equal(vm.runInContext('scanResultsUsable()', context), false, 'a first scan in progress cannot authorize removal');
@@ -122,6 +124,123 @@ vm.runInContext('buildCleanEntries().entries[0].commit()', context);
 assert.equal(context.STATE.appsList.length, 1, 'configuration-only removal keeps the app installed');
 assert.equal(app.cacheSizeGb, 1, 'unselected cache size is preserved');
 assert.equal(app.configSizeGb, 0);
+
+// App icons keep a fixed vector fallback until a real image loads.
+{
+  const icons = vm.createContext({ get_skeuo_svg: () => '<svg></svg>', UI_ICON: () => '<svg data-cpu></svg>' });
+  loadConst('failedAppIcons', icons);
+  loadConst('loadedAppIcons', icons);
+  ['appGlyphFor', 'appPlateFor', 'escHtml', 'jsq', 'appIconHTML', 'procIconHTML', 'onAppIconLoad', 'onAppIconError'].forEach(name => load(name, icons));
+  const url = 'orbit-icon://localhost/0123456789abcdef.png';
+  icons.app = { name: 'Example', icon: url };
+  const markup = vm.runInContext('appIconHTML(app)', icons);
+  assert.match(markup, /app-icon-slot.*width:38px;height:38px/);
+  assert.match(markup, /app-icon-fallback.*aria-hidden="true"/);
+  assert.match(markup, /alt="" loading="lazy" decoding="async" onload="onAppIconLoad/);
+  const classes = new Set();
+  const slot = { classList: { add: value => classes.add(value), remove: value => classes.delete(value) } };
+  const image = { naturalWidth: 0, closest: () => slot, remove() { this.removed = true; } };
+  icons.onAppIconLoad(image);
+  assert.equal(classes.has('has-icon'), false, 'an incomplete image stays invisible');
+  image.naturalWidth = 38; icons.onAppIconLoad(image, url);
+  assert.equal(classes.has('has-icon'), true, 'a successful load reveals the real icon');
+  assert.match(vm.runInContext('appIconHTML(app)', icons), /class="app-icon-slot has-icon"/, 're-rendering a loaded icon skips the fallback flash');
+  assert.match(icons.procIconHTML(url), /class="app-icon-slot proc-icon-slot has-icon"/, 're-rendering a loaded process icon stays visible');
+  icons.onAppIconError(image, url);
+  assert.equal(image.removed, true);
+  assert.equal(classes.has('has-icon'), false, 'failure restores the fallback');
+  assert.equal(icons.loadedAppIcons.has(url), false, 'failure drops the cached loaded state');
+  assert.doesNotMatch(vm.runInContext('appIconHTML(app)', icons), /<img/);
+  assert.doesNotMatch(icons.procIconHTML(url), /<img/);
+  assert.match(icons.procIconHTML(url), /tp-icon-fallback.*data-cpu/);
+  icons.failedAppIcons.clear();
+  assert.match(vm.runInContext('appIconHTML(app, {size:46,radius:0,prefix:"detail"})', icons), /width:46px;height:46px/);
+  assert.match(icons.procIconHTML(url), /onerror="onAppIconError/);
+  icons.app.icon = '';
+  assert.doesNotMatch(vm.runInContext('appIconHTML(app)', icons), /<img/);
+  assert.match(html, /\.app-icon-img\s*\{[^}]*opacity:\s*0/);
+  assert.match(html, /\.app-icon-slot\.has-icon > \.app-icon-fallback\s*\{\s*visibility:\s*hidden/);
+  assert.match(html, /prefers-reduced-motion: reduce.*\.app-icon-img.*transition: none/);
+}
+
+// Early app receipts unlock only uninstall, and late receipts cannot enlarge a choice.
+{
+  const S = vm.createContext({
+    STATE: { module: 'software', softwarePanelMode: 'apps', uninstallMode: 'standard', appSort: 'name', selectedAppIdx: 1,
+      appsScanReady: false, scanCompleted: false, scanRunning: true, scanRefresh: false, appsList: [], orphanLeftoversList: [],
+      cleanGroups: [], aiMoonBands: [], purgeItems: [], installerFiles: [], largeFiles: [], deletedPathsRegistry: [] },
+    editedAppSelections: new Set(), failedAppIcons: new Set(['missing-icon']), pendingTrashRequests: new Map(),
+    persistState() {}, updateSidebarBadges() {}, renderModule() {}, renderMenuBarTrayContent() {}, renderRuntimeBanner() {},
+    reconcileAfterScan() {}, recomputeDiskAnalyzeTotals() {}, showToast() {}, absolutePath: value => value,
+    document: { getElementById() { return { classList: { contains() { return false; } } }; } },
+  });
+  S.window = S;
+  ['selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'scanRowsWithFailures',
+    'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps', 'toggleAppCheck', 'toggleAppSubpathCheck', 'buildCleanEntries'].forEach(name => load(name, S));
+  ['onNativeAppsScanReady', 'onNativeRealScanComplete'].forEach(name => loadCallback(name, S));
+  const model = (id, name) => ({ id, name, appPath: '/Applications/' + name + '.app', checked: false, subpaths: [
+    { path: '/Applications/' + name + '.app', kind: 'app', checked: true, sizeGb: 1 },
+    { path: '~/Library/Caches/' + name, kind: 'cache', checked: true, sizeGb: 0.2 },
+    { path: '~/Library/Application Support/' + name, kind: 'config', checked: false, sizeGb: 0.3 },
+  ] });
+  const alpha = model('a', 'Alpha'), beta = model('b', 'Beta');
+  S.STATE.appsList = [structuredClone(alpha), structuredClone(beta)];
+  S.STATE.appsList[1].checked = true;
+  const run = code => vm.runInContext(code, S);
+  run('toggleAppCheck(1); toggleAppSubpathCheck(1, 0)');
+  assert.equal(S.STATE.appsList[1].checked, true, 'cached checks are read-only before an app receipt');
+  assert.equal(S.STATE.appsList[1].subpaths[0].checked, true);
+  assert.equal(run('buildCleanEntries()'), undefined, 'a cached list cannot authorize preview');
+  S.onNativeAppsScanReady({ appsList: {} });
+  assert.equal(S.STATE.appsScanReady, false, 'a malformed receipt does not unlock apps');
+  S.onNativeAppsScanReady({ appsList: [structuredClone(beta), structuredClone(alpha)], homePath: '/Users/fixture/' });
+  assert.equal(S.STATE.homePath, '/Users/fixture');
+  assert.equal(S.STATE.appsScanReady, true);
+  assert.equal(S.STATE.scanCompleted, false, 'app readiness does not claim the full scan is complete');
+  assert.equal(run('scanResultsUsable()'), false, 'the original first-scan contract is preserved');
+  assert.equal(run('softwareAppsUsable()'), true);
+  assert.equal(S.STATE.appsList[S.STATE.selectedAppIdx].id, 'b', 'selection follows the app id through sorting');
+  assert.equal(S.STATE.appsList[1].checked, false, 'stale cached choices are not carried into the first receipt');
+  assert.equal(S.failedAppIcons.size, 0, 'a native app receipt allows failed icons to retry');
+  run('toggleAppCheck(1); toggleAppSubpathCheck(1, 0)');
+  assert.equal(S.STATE.appsList[1].checked, true);
+  assert.equal(S.STATE.appsList[1].subpaths[0].checked, false, 'the user can keep the app bundle');
+  assert.deepEqual(Array.from(run('buildCleanEntries().entries[0].paths')), ['~/Library/Caches/Beta']);
+  S.STATE.softwarePanelMode = 'leftovers';
+  assert.equal(run('softwareAppsUsable()'), false);
+  assert.equal(run('buildCleanEntries()'), undefined, 'leftovers still require a full scan receipt');
+  S.STATE.module = 'clean';
+  assert.equal(run('softwareAppsUsable()'), false, 'early apps do not authorize another module');
+  S.STATE.module = 'software'; S.STATE.softwarePanelMode = 'apps';
+  const lateBeta = structuredClone(beta);
+  lateBeta.subpaths.push({ path: '~/Library/Caches/New-Beta', kind: 'cache', checked: true, sizeGb: 0.5 });
+  S.onNativeAppsScanReady({ appsList: [structuredClone(alpha), lateBeta] });
+  assert.equal(S.STATE.appsList[1].checked, true);
+  assert.equal(S.STATE.appsList[1].subpaths[0].checked, false, 'a repeated early receipt keeps manual deselection');
+  assert.equal(S.STATE.appsList[1].subpaths[3].checked, false, 'a new path cannot enter the selected set');
+  S.failedAppIcons.add('missing-icon');
+  S.onNativeRealScanComplete({ appsList: [model('c', 'Aardvark'), structuredClone(beta), structuredClone(alpha)] });
+  assert.equal(S.STATE.appsList[S.STATE.selectedAppIdx].id, 'b', 'the final scan preserves the inspected app');
+  assert.equal(S.STATE.appsList[S.STATE.selectedAppIdx].checked, true, 'the final scan preserves a legal manual choice');
+  assert.equal(S.STATE.appsList[S.STATE.selectedAppIdx].subpaths[0].checked, false);
+  assert.equal(S.STATE.scanCompleted, true);
+  assert.equal(S.failedAppIcons.size, 0, 'the final receipt also retries failed icons');
+  assert.equal(S.editedAppSelections.size, 0, 'manual choice tracking ends with this scan');
+  for (const protectedChange of [{ running: true }, { tier: 'protected' }, { subpaths: [{ ...beta.subpaths[1], tier: 'protected' }] }]) {
+    S.STATE.scanCompleted = false; S.STATE.appsScanReady = true; S.STATE.scanRunning = true;
+    S.onNativeAppsScanReady({ appsList: [structuredClone(beta)] });
+    run('toggleAppCheck(0)');
+    S.onNativeRealScanComplete({ appsList: [{ ...structuredClone(beta), ...protectedChange }] });
+    assert.equal(S.STATE.appsList[0].checked, false, 'a changed runtime or protection status revokes selection');
+    assert.equal(S.STATE.appsList[0].subpaths.every(sp => !sp.checked), true);
+  }
+  S.STATE.scanCompleted = false; S.STATE.appsScanReady = true;
+  S.onNativeAppsScanReady({ appsList: [structuredClone(beta)] }); run('toggleAppCheck(0); toggleAppCheck(0)');
+  S.onNativeRealScanComplete({ appsList: [structuredClone(beta)] });
+  assert.equal(S.STATE.appsList[0].checked, false, 'manual parent deselection survives the final receipt');
+  S.onNativeRealScanComplete({ appsList: [structuredClone(alpha)] });
+  assert.equal(S.STATE.selectedAppIdx, 0, 'a vanished inspected app falls back to the first result');
+}
 
 // 系统加速：诊断 → 勾选 → 执行 → 回执 → 撤销。每一步只认自己的 requestId。
 const optSent = [];
@@ -259,13 +378,14 @@ assert.equal(vm.runInContext('matchesSearch({ pid: 8123 })', context), true);
 
 const receipts = vm.createContext({
   STATE: { module: 'clean', uninstallMode: 'standard', scanCompleted: true, homePath: '/Users/qa', collected: [], historyLogs: [], deletedPathsRegistry: [] },
+  editedAppSelections: new Set(), failedAppIcons: new Set(),
   pendingTrashRequests: new Map(), pendingRestoreRequests: new Map(), absolutePath: value => value, displayPath: value => value,
   persistState() {}, updateSidebarBadges() {}, renderModule() {}, renderMenuBarTrayContent() {},
   scheduleRefresh() {}, reconcileAfterScan() {}, showToast() {}, renderRuntimeBanner() {},
   document: { getElementById() { return { classList: { contains() { return false; } } }; } },
 });
 receipts.window = receipts;
-['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
+['hasNum', 'fmtDiskSizeGb', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'scanRowsWithFailures', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'busyTrash', 'rowMoving', 'movingAttr', 'lockStageForTrash', 'trashBusyCopy', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, receipts));
 ['rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY', 'NATIVE_RESULT_TIMEOUT_MS'].forEach(name => loadConst(name, receipts));
 receipts.recomputeDiskAnalyzeTotals = () => {};
 const partialGroup = { id: 'cache', name: 'Cache', path: '/tmp/cache', tier: 'safe', checked: true, sizeGb: 3, subpaths: [
@@ -485,7 +605,7 @@ assert.equal(receipts.STATE.historyLogs.length, 0, 'successful retry can finish 
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout(id) { if (id) timers[id - 1] = null; },
   });
   refresh.window = refresh;
-  ['hasNum', 'selectedSubpaths', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'markSubpathsMoved', 'endRefreshing', 'armRefreshFallback', 'scheduleRefresh', 'noteNativeScanStarted', 'reconcileAfterScan', 'dropMovedFromLists', 'pruneCleanedRows'].forEach(name => load(name, refresh));
+  ['hasNum', 'selectedSubpaths', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'markSubpathsMoved', 'endRefreshing', 'armRefreshFallback', 'scheduleRefresh', 'noteNativeScanStarted', 'reconcileAfterScan', 'dropMovedFromLists', 'pruneCleanedRows'].forEach(name => load(name, refresh));
   vm.runInContext('var recentMoves = new Map(), REFRESH_DEBOUNCE_MS = 2500, refreshing = false, refreshTimer = 0, refreshGuard = 0, scanStartedAt = 0, lastMoveAt = 0', refresh);
   const fire = () => timers.splice(0).forEach(fn => fn && fn());
   vm.runInContext('scheduleRefresh(["/tmp/a"]); scheduleRefresh(["/tmp/b"])', refresh);
@@ -518,7 +638,7 @@ assert.equal(receipts.STATE.historyLogs.length, 0, 'successful retry can finish 
   const view = vm.createContext({ STATE: { scanCompleted: true, scanReadWarnings: [] }, UI_ICON: () => '' });
   view.window = view;
   loadConst('WARNING_KIND_ORDER', view);
-  ['hasNum', 'fmtDiskSizeGb', 'tierSummary', 'warningKind', 'warningSummary', 'warningHeadline', 'warningBadge'].forEach(name => load(name, view));
+  ['hasNum', 'fmtDiskSizeGb', 'tierSummary', 'warningKind', 'warningSummary', 'warningHeadline', 'warningBadge', 'warningKindText', 'warningRowAction'].forEach(name => load(name, view));
   vm.runInContext(script.slice(script.indexOf('const fmtPartialGb'), script.indexOf('const spSizeText')), view);
   assert.equal(vm.runInContext('fmtPartialGb(1.5, true)', view), '≥ 1.50 GB', 'a partial size is a lower bound');
   assert.equal(vm.runInContext('fmtPartialGb(0, true)', view), '未读取', 'nothing read shows no invented number');
@@ -541,6 +661,12 @@ assert.equal(receipts.STATE.historyLogs.length, 0, 'successful retry can finish 
   assert.equal(vm.runInContext('warningHeadline(arg)', Object.assign(view, { arg: only('system') }) && view), '', 'system locations never reach the headline');
   assert.equal(only('system').actionable, 0, 'system is not actionable');
   assert.match(vm.runInContext('warningHeadline(arg)', Object.assign(view, { arg: only('permission') }) && view), /2 个路径读取被拒绝，请按路径核对权限/);
+  view.arg = only('access');
+  assert.deepEqual([view.arg.access, view.arg.permission, view.arg.system, view.arg.actionable, view.arg.total], [2, 0, 0, 2, 2], 'directory access restrictions remain actionable without claiming a missing privacy grant');
+  assert.equal(vm.runInContext('warningHeadline(arg)', view), '部分路径未完成测量，请先查看原因', 'access restrictions cannot disappear from the headline');
+  assert.equal(vm.runInContext('warningBadge(arg)', view), '部分测量受限', 'access restrictions keep a truthful scan badge');
+  assert.equal(vm.runInContext('warningKindText("access").title', view), '目录权限或所有者限制');
+  assert.match(vm.runInContext('warningRowAction({kind:"access",pane:""},false)', view), /核对目录权限/);
   assert.equal(only('weird').legacy, 2, 'unknown kinds fall back to the legacy summary');
   assert.equal(vm.runInContext('warningHeadline(arg)', Object.assign(view, { arg: only(undefined) }) && view), '部分路径未完成测量，请先查看原因', 'payloads without kind keep the old headline');
 }
@@ -552,6 +678,9 @@ receipts.STATE.whitelist = ['old-protection'];
 receipts.STATE.deletedPathsRegistry = ['cache', '/tmp/cache'];
 load('applyAppSort', receipts);
 load('applyUninstallModeToApps', receipts);
+load('mergeAppsScan', receipts);
+receipts.editedAppSelections = new Set();
+receipts.failedAppIcons = new Set();
 loadCallback('onNativeRealScanComplete', receipts);
 receipts.onNativeRealScanComplete({ cleanGroups: null, aiMoonBands: null, appsList: null, orphanLeftoversList: null, purgeItems: null, installerFiles: null, largeFiles: null, whitelist: null });
 for (const key of ['cleanGroups', 'aiMoonBands', 'appsList', 'orphanLeftoversList', 'purgeItems', 'installerFiles', 'largeFiles', 'whitelist']) {
@@ -618,6 +747,7 @@ assert.equal(frozenRestore.uninstallMode, 'standard', 'restore metadata uses the
 {
   const U = vm.createContext({
     STATE: { module: 'software', softwarePanelMode: 'apps', uninstallMode: 'standard', scanCompleted: true, homePath: '/Users/fixture', appsList: [], orphanLeftoversList: [], cleanGroups: [], aiMoonBands: [], purgeItems: [], installerFiles: [], collected: [], historyLogs: [], deletedPathsRegistry: [], freeDiskGb: 128 },
+    editedAppSelections: new Set(), failedAppIcons: new Set(),
     pendingTrashRequests: new Map(), pendingRestoreRequests: new Map(),
     persistState() {}, updateSidebarBadges() {}, renderModule() {}, renderMenuBarTrayContent() {},
     scheduleRefresh() {}, reconcileAfterScan() {}, recomputeDiskAnalyzeTotals() {}, showToast() {}, renderRuntimeBanner() {},
@@ -625,7 +755,7 @@ assert.equal(frozenRestore.uninstallMode, 'standard', 'restore metadata uses the
     document: { getElementById() { return { classList: { contains() { return false; } } }; } },
   });
   U.window = U;
-  ['absolutePath', 'hasNum', 'fmtDiskSizeGb', 'escHtml', 'jsq', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'scanRowsWithFailures', 'applyAppSort', 'applyUninstallModeToApps', 'setUninstallMode', 'toggleAppSubpathCheck', 'toggleAppCollapseRoot', 'appUninstallSummary', 'appUninstallPathsHTML', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, U));
+  ['absolutePath', 'hasNum', 'fmtDiskSizeGb', 'escHtml', 'jsq', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'scanRowsWithFailures', 'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps', 'setUninstallMode', 'toggleAppSubpathCheck', 'toggleAppCollapseRoot', 'appUninstallSummary', 'appUninstallPathsHTML', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, U));
   ['fmtPartialGb', 'spSizeText', 'rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY'].forEach(name => loadConst(name, U));
   loadCallback('onNativeRealScanComplete', U);
   const root = '~/Library/Containers/org.example.product';
@@ -929,6 +1059,11 @@ analysis.projectDenial = [{ path: '~/Projects/Example/build', kind: 'permission'
 assert.equal(vm.runInContext('groupRestrictedPaths(projectDenial)[0].pane', analysis), '', 'an ordinary project access-control failure cannot prescribe Full Disk Access');
 assert.equal(vm.runInContext('groupRestrictedPaths(projectDenial)[0].label', analysis), '~/Projects/Example/build', 'one denied path must show the exact location, not only its parent');
 assert.equal(vm.runInContext('groupRestrictedPaths(projectDenial)[0].path', analysis), '/Users/me/Projects/Example/build', 'revealing a single warning opens its exact path');
+analysis.accessWarning = [{ path: '~/Library/Services/Example.workflow', kind: 'access', reason: '受目录自身权限或所有者限制（如缺少读取/进入权限），完全磁盘访问权限也无法放行' }];
+const accessGroup = vm.runInContext('groupRestrictedPaths(accessWarning)[0]', analysis);
+assert.deepEqual([accessGroup.kind, accessGroup.pane, accessGroup.label, accessGroup.path, accessGroup.count], ['access', '', '~/Library/Services/Example.workflow', '/Users/me/Library/Services/Example.workflow', 1], 'an access restriction preserves the exact single path without prescribing Full Disk Access');
+analysis.mixedRestrictions = [...analysis.accessWarning, { path: '~/Library/Services/Protected.workflow', kind: 'system', reason: 'Protected by macOS' }];
+assert.deepEqual(Array.from(vm.runInContext('groupRestrictedPaths(mixedRestrictions).map(group => group.kind)', analysis)), ['access', 'system'], 'access and system restrictions stay separate even under the same parent directory');
 analysis.STATE.purgeRoots = { custom: true, paths: ['~/Work'], roots: [{ path: '~/Work', status: 'readable' }, { path: '~/old', status: 'missing' }], warnings: [] };
 analysis.STATE.scanReadWarnings = [
   { path: '~/Library/Containers/com.example', kind: 'permission', reason: 'operation not permitted', modules: ['software'] },
@@ -949,6 +1084,7 @@ assert.equal(vm.runInContext('fmtDiskSizeGb(0.000004096)', analysis), '4.1 KB', 
 assert.equal(vm.runInContext('fmtDiskSizeGb(0.04, 1)', analysis), '40.0 MB', 'one-decimal labels do not round a nonzero allocation to zero GB');
 assert.equal(vm.runInContext('fmtDiskSizeGb(1, 1)', analysis), '1.0 GB', 'gigabyte allocations retain their display unit');
 load('scanResultsUsable', analysis);
+load('softwareAppsUsable', analysis);
 load('appCacheSummary', analysis);
 analysis.STATE.scanCompleted = true;
 assert.equal(vm.runInContext('appCacheSummary({subpaths:[]}).state', analysis), '未发现已识别缓存', 'missing recognized paths are not proof of no app cache');
@@ -1007,6 +1143,40 @@ analysis.STATE.drillStack = [];
 analysis.onNativeDiskAnalyze({requestId:'tiny-new-root',root:'~/tiny',scanStatus:'ok',totalSizeGb:0.000004096,treemap2D:[{name:'small.txt',path:'~/tiny/small.txt',diskGb:0.000004096,isDir:false}]});
 assert.equal(analysis.STATE.treemap2D.map(tile => tile.path).join('|'), rootPathsBefore, 'navigation changes cannot reclassify a late result as the root');
 assert.equal(analysis.STATE.totalAnalyzedGb, rootTotalBefore, 'a late child receipt cannot replace the root size');
+
+// Process limits follow viewport space, including shrink after a tall render and scrolling.
+{
+  const body = { clientHeight: 865, scrollTop: 0, getBoundingClientRect: () => ({ top: 100 }) };
+  const rect = { top: 600, height: 544 };
+  const top = { getBoundingClientRect: () => rect, querySelectorAll: () => [] };
+  const procs = vm.createContext({
+    document: { querySelector: () => body, getElementById: () => top },
+    getComputedStyle: () => ({ paddingBottom: '14px' }),
+  });
+  loadConst('PROC_TOP', procs);
+  load('topProcLimit', procs);
+  assert.equal(procs.topProcLimit(), 10, 'rows use viewport space and bottom padding');
+  body.scrollTop = 200; rect.top -= 200;
+  assert.equal(procs.topProcLimit(), 10, 'scrolling cannot change the row limit');
+  top.querySelectorAll = () => [{ getBoundingClientRect: () => ({ height: 36 }) }];
+  assert.equal(procs.topProcLimit(), 9, 'actual taller rows reduce capacity');
+  top.querySelectorAll = () => [{ getBoundingClientRect: () => ({ height: 1 }) }];
+  assert.equal(procs.topProcLimit(), 10, 'row height has a conservative floor');
+  body.clientHeight = 1100;
+  assert.equal(procs.topProcLimit(), 16, 'tall windows show more than five processes');
+  body.clientHeight = 720;
+  assert.equal(procs.topProcLimit(), 5, 'shrinking ignores the existing tall list height');
+  body.clientHeight = 10000;
+  assert.equal(procs.topProcLimit(), 20, 'very tall windows keep the bounded list');
+  body.clientHeight = 0;
+  assert.equal(procs.topProcLimit(), 5, 'an unlaid-out viewport keeps the fallback');
+  body.clientHeight = 865; rect.height = 0;
+  assert.equal(procs.topProcLimit(), 5, 'an unlaid-out list keeps the fallback');
+  procs.document.getElementById = () => null;
+  assert.equal(procs.topProcLimit(), 5, 'missing lists keep the fallback');
+  procs.document.getElementById = () => top; procs.document.querySelector = () => null;
+  assert.equal(procs.topProcLimit(), 5, 'missing viewports keep the fallback');
+}
 
 const processOwners = vm.createContext({ STATE: { appsList: [], searchQuery: 'canvas workbench' } });
 ['procAppName', 'procIdentityTitle', 'escHtml', 'jsq', 'procNameBtn', 'matchesSearch'].forEach(name => load(name, processOwners));

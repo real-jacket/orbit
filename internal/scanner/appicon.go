@@ -6,12 +6,15 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // The uninstall list used to draw every app with a generated squircle and a
@@ -49,10 +52,16 @@ var icnsPNGRank = map[string]int{
 // IconScheme is the custom URL scheme the page loads app icons from.
 const IconScheme = "orbit-icon"
 
+const (
+	appIconDiskMaxBytes = 512 << 10
+	appIconDiskMaxFiles = 256
+)
+
 var (
-	appIconMu    sync.Mutex
-	appIconCache = map[string]string{} // bundle path -> icon URL ("" when none)
-	appIconPNGs  = map[string][]byte{} // content hash -> PNG bytes
+	appIconMu     sync.Mutex
+	appIconDiskMu sync.Mutex
+	appIconCache  = map[string]string{} // bundle path -> icon URL ("" when none)
+	appIconPNGs   = map[string][]byte{} // content hash -> PNG bytes
 )
 
 // appIconURL returns the URL of the app's real icon, or "" when the bundle ships
@@ -74,6 +83,7 @@ func appIconURL(appPath string) string {
 		appIconMu.Lock()
 		appIconPNGs[id] = icon
 		appIconMu.Unlock()
+		saveAppIconDisk(id, icon)
 	}
 	appIconMu.Lock()
 	appIconCache[appPath] = url
@@ -85,10 +95,17 @@ func appIconURL(appPath string) string {
 func IconHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), ".png")
+		if !isValidIconID(id) || r.URL.Path != "/"+id+".png" {
+			http.NotFound(w, r)
+			return
+		}
 		appIconMu.Lock()
 		icon, ok := appIconPNGs[id]
 		appIconMu.Unlock()
 		if !ok {
+			icon = loadAppIconDisk(id)
+		}
+		if len(icon) == 0 {
 			http.NotFound(w, r)
 			return
 		}
@@ -96,6 +113,100 @@ func IconHandler() http.Handler {
 		w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		_, _ = w.Write(icon)
 	})
+}
+
+func isValidIconID(id string) bool {
+	if len(id) != 16 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Disk errors only lose a cached icon; they must never interrupt a scan.
+func saveAppIconDisk(id string, data []byte) {
+	if !isValidIconID(id) || !isPNG(data) || len(data) > appIconDiskMaxBytes {
+		return
+	}
+	appIconDiskMu.Lock()
+	defer appIconDiskMu.Unlock()
+	dir := filepath.Join(StateDir(), "icon-cache")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return
+	}
+	f, err := os.CreateTemp(dir, ".icon-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		return
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, id+".png")); err != nil {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var files []os.FileInfo
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".png") || !isValidIconID(strings.TrimSuffix(entry.Name(), ".png")) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			files = append(files, info)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].ModTime().Equal(files[j].ModTime()) {
+			return files[i].Name() < files[j].Name()
+		}
+		return files[i].ModTime().Before(files[j].ModTime())
+	})
+	for i := 0; i < len(files)-appIconDiskMaxFiles; i++ {
+		_ = os.Remove(filepath.Join(dir, files[i].Name()))
+	}
+}
+
+func loadAppIconDisk(id string) []byte {
+	if !isValidIconID(id) {
+		return nil
+	}
+	dir := filepath.Join(StateDir(), "icon-cache")
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	path := filepath.Join(dir, id+".png")
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > appIconDiskMaxBytes {
+		return nil
+	}
+	// O_NONBLOCK also prevents a concurrent replacement with a FIFO from hanging.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > appIconDiskMaxBytes {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, appIconDiskMaxBytes+1))
+	if err != nil || len(data) > appIconDiskMaxBytes || !isPNG(data) {
+		return nil
+	}
+	appIconMu.Lock()
+	appIconPNGs[id] = data
+	appIconMu.Unlock()
+	return data
 }
 
 // extractAppIcon looks for the icon Info.plist names, then for any .icns the

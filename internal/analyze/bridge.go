@@ -73,7 +73,7 @@ type AggregatedItem struct {
 type RestrictionInfo struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
-	Kind   string `json:"kind,omitempty"` // permission | system, set by the app once it knows the Full Disk Access state
+	Kind   string `json:"kind,omitempty"` // permission | access | system, set by the app once it knows the Full Disk Access state
 }
 
 const (

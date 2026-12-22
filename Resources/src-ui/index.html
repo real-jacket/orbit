@@ -284,6 +284,12 @@
   img.app-squircle-icon {
     object-fit: contain; background: transparent; border-radius: 0; box-shadow: none;
   }
+  .app-icon-slot { display: inline-flex; position: relative; flex: none; }
+  .app-icon-slot > .app-squircle-icon { width: 100%; height: 100%; }
+  .app-icon-img { position: absolute; inset: 0; opacity: 0; transition: opacity var(--dur-1) var(--ease); }
+  .app-icon-slot.has-icon > .app-icon-img { opacity: 1; }
+  .app-icon-slot.has-icon > .app-icon-fallback { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) { .app-icon-img { transition: none; } }
   /* 数值放不下时整段换到被裁掉的第二行：要么完整显示，要么不显示，不出现半截数字。 */
   .nav-item { flex-wrap: wrap; align-content: flex-start; row-gap: 24px; height: 46px; overflow: hidden; }
   .nav-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); white-space: nowrap; flex-shrink: 0; }
@@ -621,22 +627,28 @@
     border: 0; background: transparent; padding: 0; font: inherit; cursor: pointer; white-space: nowrap;
     color: var(--accent-primary); text-decoration: underline; text-underline-offset: 2px;
   }
-  .as-link::before { text-decoration: none; display: inline-block; text-decoration-line: none; }
+  .as-link::before { text-decoration: none; display: inline-block; text-decoration-line: none; margin-right: 4px; }
   .as-vol { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; white-space: nowrap; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .as-vol b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 700; }
   .as-cap { height: 4px; border-radius: 2px; background: var(--bg-input); overflow: hidden; display: block; }
   .as-cap i { display: block; height: 100%; background: var(--accent-primary); border-radius: 2px; }
-  .analysis-restricted { flex: none; max-height: 28vh; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); padding-top: var(--space-3); }
+  .analysis-restricted { flex: none; max-height: min(340px, 42vh); overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); }
+  .analysis-restricted > .permission-recovery { margin: 0; border: 0; background: transparent; }
 
   .treemap-split { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 30%, 500px); gap: var(--space-3); flex: 1; min-height: 0; }
   .treemap-split > * { min-width: 0; min-height: 0; }
   .analysis-map { position: relative; display: flex; flex-direction: column; gap: var(--space-1); }
+  .treemap-frame {
+    flex: 1; min-width: 0; min-height: 0; display: flex;
+    padding: var(--space-1); border-radius: var(--radius-lg);
+    background: var(--bg-surface); border: 1px solid var(--border-subtle);
+  }
   .treemap-stage {
-    position: relative; flex: 1; min-width: 0; min-height: 0; border-radius: var(--radius-lg);
-    overflow: hidden; background: var(--bg-surface); border: 1px solid var(--border-subtle);
+    position: relative; flex: 1; min-width: 0; min-height: 0;
+    padding: 0; border: 0; border-radius: var(--radius-sm); overflow: hidden; background: transparent;
   }
   /* 悬停详情放在地图下方固定一行：不遮挡任何方块，也不随悬停改变地图高度。 */
-  .analysis-map-note { flex: none; height: 18px; display: flex; align-items: center; pointer-events: none; }
+  .analysis-map-note { flex: none; height: 18px; margin: 0 calc(var(--space-1) + 1px); display: flex; align-items: center; pointer-events: none; }
   .analysis-map-note .crumb-preview { text-align: left; padding: 0 var(--space-1); }
 
   .analysis-inspector { container: inspector / inline-size; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); }
@@ -852,8 +864,10 @@
   .power-card-sub { font-size: 10.5px; line-height: 1.45; color: var(--text-secondary); }
   .stat-denom { font-size: 15px; font-weight: 500; color: var(--text-muted); letter-spacing: 0; }
   .sidebar-status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-emerald); margin-right: 5px; vertical-align: 0.5px; }
-  /* 状态监控：指标卡是页面主体，窗口矮时整页滚动；进程只列占用最高的 5 项，完整表格在右侧抽屉里。 */
-  body[data-module="status"] #moduleStage { flex: none !important; }
+  /* 状态监控：大窗下进程卡片填满剩余高度，矮窗保底 5 行并由整页滚动。 */
+  body[data-module="status"] #moduleStage { flex: 1 0 auto !important; }
+  body[data-module="status"] .top-procs { flex: 1 0 auto; min-height: 214px; }
+  body[data-module="status"] #topProcList { flex: 1 1 auto; display: flex; flex-direction: column; }
   /* 遥测不依赖完全磁盘访问；状态页把这一行留给进程。 */
   body[data-module="status"] .runtime-banner { display: none; }
   .tp-actions { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; }
@@ -879,6 +893,10 @@
     color: var(--text-muted); display: inline-flex; align-items: center; justify-content: center;
   }
   .tp-icon-fallback .ui-ico { width: 11px; height: 11px; }
+  .proc-icon-slot { width: 18px; height: 18px; }
+  .proc-icon-slot > .tp-icon { position: absolute; inset: 0; opacity: 0; }
+  .proc-icon-slot.has-icon > .tp-icon { opacity: 1; }
+  .proc-icon-slot.has-icon > .tp-icon-fallback { visibility: hidden; }
   .tp-bar { height: 5px; border-radius: 99px; background: var(--bg-input); overflow: hidden; }
   .tp-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--accent-primary); opacity: 0.85; }
   .tp-val { text-align: right; font: 11.5px var(--font-mono); font-weight: 650; }
@@ -1295,6 +1313,8 @@
   .skel-dot { width: 15px; height: 15px; flex: none; }
   .skel-line { height: 10px; margin: 4px 0; }
   .skel-size { width: 56px; height: 12px; margin-left: auto; flex: none; }
+  .skel-app-icon { width: 38px; height: 38px; border-radius: 9.5px; flex: none; }
+  .app-scan-status { white-space: normal; font-size: 10.5px; line-height: 1.4; }
   @keyframes skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
   .pct-line { display: flex; align-items: center; gap: 8px; }
   .pct-bar { flex: 0 0 72px; height: 4px; border-radius: 2px; background: var(--bg-input); overflow: hidden; }
@@ -1710,6 +1730,7 @@
   .warn-system .warn-kind-head b, .warn-system .permission-group-path b { color: var(--text-muted); }
   .warn-kind-note { white-space: normal; }
   .permission-group-pane { height: 26px; padding: 0 7px; font-size: 10px; white-space: nowrap; }
+  .permission-group-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
   .tt-others { cursor: pointer; }
   .insights-box { border-top: 1px solid var(--border-subtle); flex-shrink: 0; }
   .insights-box summary { padding: 7px 14px; font-size: 10.5px; font-weight: 700; color: var(--text-secondary); cursor: pointer; }
@@ -1984,7 +2005,8 @@
     body[data-module="analyze"] #moduleStage { flex: none !important; }
     .treemap-split { display: flex; flex-direction: column; flex: none; }
     .analysis-map { flex: none; }
-    .analysis-map .treemap-stage { height: max(360px, 56vh); flex: none; }
+    .analysis-map .treemap-frame { flex: none; }
+    .analysis-map .treemap-stage { height: max(360px, 56vh); flex: 1; }
     .analysis-inspector { height: 440px; flex: none; }
     .as-vol { display: none; }
   }
@@ -2561,6 +2583,10 @@ const GLYPHS = {
     <path d="M29 29 h6 M29 34 h6" stroke="${GLYPH_INK.slateDeep}" stroke-width="2.2" stroke-linecap="round"/>`
 };
 
+const failedAppIcons = new Set();
+const loadedAppIcons = new Set();
+const editedAppSelections = new Set();
+
 /** Maps a discovered app to one of the spec'd marks, or the monogram fallback. */
 function appGlyphFor(name, bundleId) {
   const key = ((bundleId || '') + ' ' + (name || '')).toLowerCase();
@@ -2583,6 +2609,42 @@ function appPlateFor(name) {
   for (const ch of String(name || 'app')) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
   const pair = palettes[hash % palettes.length];
   return `color-mix(in srgb, ${pair[0]} 20%, #1b1a18)`;
+}
+
+function appIconHTML(app, { size = 38, radius = 9.5, prefix = 'app' } = {}) {
+  const icon = app.icon || '';
+  const ready = !!icon && loadedAppIcons.has(icon);
+  const fallback = `<span class="app-squircle-icon app-icon-fallback" aria-hidden="true" style="border-radius:${radius}px;background:${appPlateFor(app.name)};">${get_skeuo_svg(appGlyphFor(app.name, app.bundleId), String(prefix).replace(/[^a-zA-Z0-9_-]/g, ''))}</span>`;
+  const image = icon && !failedAppIcons.has(icon) ? `<img class="app-squircle-icon app-icon-img" src="${escHtml(icon)}" alt="" loading="lazy" decoding="async" onload="onAppIconLoad(this, '${jsq(icon)}')" onerror="onAppIconError(this, '${jsq(icon)}')" />` : '';
+  return `<span class="app-icon-slot${ready ? ' has-icon' : ''}" style="width:${size}px;height:${size}px;">${fallback}${image}</span>`;
+}
+function onAppIconLoad(image, icon) {
+  if (image.naturalWidth > 0) {
+    if (icon) loadedAppIcons.add(icon);
+    image.closest('.app-icon-slot')?.classList.add('has-icon');
+  }
+}
+function onAppIconError(image, icon) {
+  loadedAppIcons.delete(icon);
+  failedAppIcons.add(icon);
+  image.closest('.app-icon-slot')?.classList.remove('has-icon');
+  image.remove();
+}
+function procIconHTML(icon) {
+  const ready = !!icon && loadedAppIcons.has(icon);
+  const image = icon && !failedAppIcons.has(icon) ? `<img class="tp-icon" src="${escHtml(icon)}" alt="" loading="lazy" decoding="async" onload="onAppIconLoad(this, '${jsq(icon)}')" onerror="onAppIconError(this, '${jsq(icon)}')" />` : '';
+  return `<span class="app-icon-slot proc-icon-slot${ready ? ' has-icon' : ''}"><span class="tp-icon-fallback" aria-hidden="true">${UI_ICON('cpu')}</span>${image}</span>`;
+}
+function appScanSkeletonHTML() {
+  const lines = '<div style="flex:1;min-width:0;"><span class="skel skel-line" style="width:46%"></span><span class="skel skel-line" style="width:68%;height:8px"></span></div>';
+  const row = `<div class="skel-row" aria-hidden="true"><span class="skel skel-app-icon"></span>${lines}<span class="skel skel-size"></span></div>`;
+  return `<div class="master-detail-grid app-scan-skeleton" aria-busy="true">
+    <div class="panel-card"><div class="panel-header">${t('应用卸载')}<span class="badge app-scan-status">${t('正在扫描')}</span></div><div class="list-body">${row.repeat(6)}</div></div>
+    <div class="panel-card"><div class="panel-header" aria-hidden="true"><span class="skel skel-line" style="width:46%"></span></div><div class="inspector-content">
+      <div style="display:flex;align-items:center;gap:12px;" aria-hidden="true"><span class="skel skel-app-icon" style="width:46px;height:46px;"></span>${lines}</div>
+      <div class="bento-4" aria-hidden="true">${'<div class="bento-cell"><span class="skel skel-line" style="width:50%"></span><span class="skel skel-line" style="width:75%;height:16px;"></span></div>'.repeat(4)}</div>
+      <div class="app-cache-note" role="status">${t('正在扫描已安装应用与关联残留…')}</div>
+    </div></div></div>`;
 }
 
 /** Hydrates every empty glyph slot in the document. */
@@ -2615,6 +2677,7 @@ const DEFAULT_STATE = {
   selectedMoonIdx: 0,
   aiFilter: 'all',
   selectedAppIdx: 0,
+  appsScanReady: false,
   appSort: 'size',
   softwarePanelMode: 'apps',
   uninstallMode: 'standard',
@@ -2788,6 +2851,7 @@ STATE.doctorChecks = [];
 STATE.fanMode = undefined;
 STATE.tempUnit = STATE.tempUnit === 'F' ? 'F' : 'C';
 STATE.scanCompleted = false;
+STATE.appsScanReady = false;
 STATE.optimize = structuredClone(DEFAULT_STATE.optimize);   // 旧版本存下来的状态里没有这一项，也不该带上次的诊断结果
 
 // 只记住看到哪一页、怎么排序；卸载方式、筛选和搜索每次重新开始。菜单栏弹窗既不存也不恢复。
@@ -3373,7 +3437,7 @@ function renderSlimPanel(stage, switchHtml, el) {
             <div class="list-row" style="cursor:default;" data-slim-app="${escHtml(app.id)}">
               <div class="row-left">
                 <input type="checkbox" ${SLIM.checked[app.id] && !locked ? 'checked' : ''} ${locked || busy ? 'disabled' : ''} onclick="toggleSlimCheck('${escHtml(app.id)}', event)" style="width:15px;height:15px;cursor:pointer;" aria-label="${escHtml(app.name)}" />
-                ${app.icon ? `<img class="app-squircle-icon" src="${escHtml(app.icon)}" alt="${escHtml(app.name)}" loading="lazy" />` : `<div class="app-squircle-icon" style="background:${appPlateFor(app.name)};">${get_skeuo_svg(appGlyphFor(app.name, app.bundleId), 'slim' + escHtml(app.id))}</div>`}
+                ${appIconHTML(app, { prefix: 'slim' + app.id })}
                 <div style="min-width:0;">
                   <div class="row-title has-meta">
                     <span class="row-name" title="${escHtml(app.name)}">${escHtml(app.name)}</span>
@@ -3630,7 +3694,17 @@ window.onNativeAnalyzeError = function(res) {
 };
 
 
-// Called by Native Swift Backend (`MoleStudioHost.swift`) with 100% REAL macOS disk, app, cache, and large-file scan results!
+window.onNativeAppsScanReady = function(payload) {
+  if (!payload || !(payload.appsList === null || Array.isArray(payload.appsList))) return;
+  if (typeof payload.homePath === 'string' && payload.homePath) STATE.homePath = payload.homePath.replace(/\/+$/, '');
+  mergeAppsScan(payload.appsList || []);
+  failedAppIcons.clear();
+  STATE.appsScanReady = true;
+  updateSidebarBadges();
+  if (STATE.module === 'software') renderModule();
+};
+
+// Called by the native backend with real macOS scan results.
 window.onNativeRealScanComplete = function(payload) {
   if (!payload) return;
   if ([14, 30, 90].includes(payload.aiSessionRetentionDays)) STATE.aiSessionRetentionDays = payload.aiSessionRetentionDays;
@@ -3656,6 +3730,8 @@ window.onNativeRealScanComplete = function(payload) {
   if (typeof payload.memTotalGb === 'number') STATE.memTotalGb = +payload.memTotalGb.toFixed(1);
 
   STATE.scanCompleted = true;
+  STATE.appsScanReady = true;
+  failedAppIcons.clear();
   if (payload.orphanLeftoversList === null || Array.isArray(payload.orphanLeftoversList)) {
     const iconLookup = {
       orphan_docker: { bg: 'color-mix(in srgb, #5b8def 20%, #1b1a18)', svg: STATE.orphanLeftoversList[0]?.iconSvg },
@@ -3672,11 +3748,9 @@ window.onNativeRealScanComplete = function(payload) {
     STATE.selectedOrphanIdx = 0;
   }
   if (payload.appsList === null || Array.isArray(payload.appsList)) {
-    STATE.appsList = scanRowsWithFailures(payload.appsList || [], STATE.appsList);
-    applyUninstallModeToApps(STATE.appsList, STATE.uninstallMode || 'standard');
-    applyAppSort();
-    STATE.selectedAppIdx = 0;
+    mergeAppsScan(payload.appsList || []);
   }
+  editedAppSelections.clear();
   if (payload.largeFiles === null || Array.isArray(payload.largeFiles)) {
     STATE.largeFiles = scanRowsWithFailures(payload.largeFiles || [], STATE.largeFiles);
   }
@@ -4520,7 +4594,19 @@ function sortedProcessesList() {
     return (Number(b[STATE.procSortKey]) || 0) - (Number(a[STATE.procSortKey]) || 0);
   });
 }
-const PROC_TOP = 5, PROC_DRAWER_MAX = 200;
+const PROC_TOP = 5, PROC_TOP_MAX = 20, PROC_DRAWER_MAX = 200;
+function topProcLimit() {
+  const body = document.querySelector('.workspace-body'), top = document.getElementById('topProcList');
+  if (!body || !top || !body.clientHeight) return PROC_TOP;
+  const bodyRect = body.getBoundingClientRect(), topRect = top.getBoundingClientRect();
+  if (!topRect.height) return PROC_TOP;
+  const padBottom = parseFloat(getComputedStyle(body).paddingBottom) || 0;
+  // 用视口余量而非被行数撑高的列表高度，缩窗和滚动时仍能回缩。
+  const topOffset = topRect.top - bodyRect.top + body.scrollTop;
+  const avail = body.clientHeight - topOffset - padBottom - 1;
+  const rowH = Math.max(35, ...Array.from(top.querySelectorAll('.tp-row'), row => row.getBoundingClientRect().height));
+  return Math.max(PROC_TOP, Math.min(PROC_TOP_MAX, Math.floor(avail / rowH)));
+}
 function procAppName(p) { return STATE.appsList.find(a => p.app_path && a.appPath === p.app_path)?.name || p.app_name || ''; }
 function procAppIcon(p) { return STATE.appsList.find(a => a.icon && a.runningPid === p.pid && a.runningPath === p.path)?.icon || ''; }
 function procIdentityTitle(p) {
@@ -4541,12 +4627,12 @@ function procNameBtn(p) {
   const owner = procAppName(p), label = owner ? t('所属应用：{name}', { name: owner }) : '';
   return `<button class="proc-name" data-pk="${p.pid}:name" onclick="revealInFinder('${jsq(p.path)}')" title="${escHtml(procIdentityTitle(p))}">${escHtml(p.name)}</button><div class="proc-owner" title="${escHtml(label)}">${escHtml(owner)}</div>${p.quitError ? `<div class="proc-error">${escHtml(p.quitError)}</div>` : ''}`;
 }
-function topProcRowsHTML(list) {
-  const shown = list.slice(0, PROC_TOP);
+function topProcRowsHTML(list, limit = topProcLimit()) {
+  const shown = list.slice(0, limit);
   if (!shown.length) return `<div class="tp-empty">${STATE.processes.length ? t('没有匹配的进程') : t('尚未收到进程采样')}</div>`;
   return shown.map(p => {
     const icon = procAppIcon(p);
-    return `<div class="tp-row" data-pid="${p.pid}" data-path="${escHtml(p.path)}"><div class="tp-name">${icon ? `<img class="tp-icon" src="${escHtml(icon)}" alt="" />` : `<span class="tp-icon-fallback" aria-hidden="true">${UI_ICON('cpu')}</span>`}<div style="min-width:0;">${procNameBtn(p)}</div></div><span class="tp-bar"><i style="width:${topProcBar(p, shown).toFixed(1)}%"></i></span><span class="tp-val tp-cpu" title="CPU">${topProcCpu(p)}</span><span class="tp-val tp-mem" title="${t('内存')}">${topProcMem(p)}</span>${procPinBtn(p)}${killButton(p, false)}</div>`;
+    return `<div class="tp-row" data-pid="${p.pid}" data-path="${escHtml(p.path)}"><div class="tp-name">${procIconHTML(icon)}<div style="min-width:0;">${procNameBtn(p)}</div></div><span class="tp-bar"><i style="width:${topProcBar(p, shown).toFixed(1)}%"></i></span><span class="tp-val tp-cpu" title="CPU">${topProcCpu(p)}</span><span class="tp-val tp-mem" title="${t('内存')}">${topProcMem(p)}</span>${procPinBtn(p)}${killButton(p, false)}</div>`;
   }).join('');
 }
 function statusProcRowsHTML(list) {
@@ -4629,7 +4715,7 @@ function patchStatusLive() {
     if (nextPowerSrc && curPowerSrc) curPowerSrc.textContent = nextPowerSrc.textContent;
     const list = sortedProcessesList();
     const top = document.getElementById('topProcList');
-    if (top) patchProcRows(top, list, PROC_TOP, topProcRowsHTML(list));
+    if (top) patchProcRows(top, list, topProcLimit(), topProcRowsHTML(list));
     const tbody = document.getElementById('procTbody');
     if (tbody && procDrawerOpen()) {
       const held = patchProcRows(tbody, list, PROC_DRAWER_MAX, statusProcRowsHTML(list));
@@ -4973,7 +5059,7 @@ function updateSidebarBadges() {
 
   document.getElementById('navMetaClean').textContent = cleanGb > 0 ? fmtDiskSizeGb(cleanGb, 1) : !STATE.scanCompleted ? (STATE.scanRunning ? t('扫描中') : t('待扫描')) : !STATE.cleanGroups.length ? (refreshing ? t('刷新中') : t('无候选')) : STATE.cleanGroups.every(g => g.cleaned) ? t('已清理') : t('未勾选');
   document.getElementById('navMetaMoon').textContent = moonGb > 0 ? fmtDiskSizeGb(moonGb, 1) : !STATE.scanCompleted ? (STATE.scanRunning ? t('扫描中') : t('待扫描')) : !STATE.aiMoonBands.length ? (refreshing ? t('刷新中') : t('无候选')) : STATE.aiMoonBands.every(b => b.tier === 'protected') ? t('只读保留') : STATE.aiMoonBands.every(b => b.cleaned) ? t('已清理') : t('未勾选');
-  document.getElementById('navMetaSoftware').textContent = appGb > 0 ? fmtDiskSizeGb(appGb, 1) : !STATE.scanCompleted ? (STATE.scanRunning ? t('扫描中') : t('待扫描')) : t('{n} 应用', { n: STATE.appsList.length });
+  document.getElementById('navMetaSoftware').textContent = appGb > 0 ? fmtDiskSizeGb(appGb, 1) : !STATE.scanCompleted && !STATE.appsScanReady ? (STATE.scanRunning ? t('扫描中') : t('待扫描')) : t('{n} 应用', { n: STATE.appsList.length });
   document.getElementById('navMetaPurge').textContent = purgeGb > 0 ? fmtDiskSizeGb(purgeGb, 1) : !STATE.scanCompleted ? (STATE.scanRunning ? t('扫描中') : t('待扫描')) : !(STATE.purgeItems.length + STATE.installerFiles.length) ? (refreshing ? t('刷新中') : t('无候选')) : t('未勾选');
   document.getElementById('navMetaHistory').textContent = t('{n} 快照', { n: STATE.historyLogs.length });
   const opt = STATE.optimize, optNeeded = opt.items.filter(it => it.runnable).length;
@@ -5030,12 +5116,13 @@ function selectedSubpaths(item, mode) {
 }
 // 后台刷新期间沿用已按回执更新的结果；首次扫描完成前没有可用结果。
 function scanResultsUsable() { return !!(STATE.scanCompleted || STATE.scanRunning && STATE.scanRefresh); }
+function softwareAppsUsable() { return scanResultsUsable() || (STATE.module === 'software' && (STATE.softwarePanelMode || 'apps') === 'apps' && STATE.appsScanReady); }
 function selectedSizeGb(item, mode) {
   return selectedSubpaths(item, mode).reduce((sum, sp) => sum + (Number(sp.sizeGb) || 0), 0);
 }
 function appCacheSummary(app) {
   const paths = (app.subpaths || []).filter(sp => sp.kind === 'cache' && !sp.cleaned);
-  if (!scanResultsUsable()) return { size: t('等待扫描'), state: '尚未测量', detail: t('等待本机扫描回执；历史数据不能授权清理。') };
+  if (!softwareAppsUsable()) return { size: t('等待扫描'), state: '尚未测量', detail: t('等待本机扫描回执；历史数据不能授权清理。') };
   if (!paths.length && !app.cachePartial) return { size: t('未发现'), state: '未发现已识别缓存', detail: t('已检查标准缓存、已识别的 Application Support 缓存与沙盒缓存路径；未发现不代表应用没有私有缓存。') };
   const partial = !!app.cachePartial || paths.some(sp => sp.partial);
   const bytes = paths.reduce((sum, sp) => sum + (Number(sp.sizeGb) || 0), 0);
@@ -5265,6 +5352,26 @@ function aiGroupedRowsHTML(rows) {
 }
 
 // Interactive Handlers for Software Uninstaller
+function mergeAppsScan(apps) {
+  const selectedId = STATE.appsList[STATE.selectedAppIdx]?.id;
+  const previous = new Map(STATE.appsList.filter(app => STATE.scanRefresh || editedAppSelections.has(app.id)).map(app => [app.id, app]));
+  const mode = STATE.uninstallMode || 'standard';
+  STATE.appsList = scanRowsWithFailures(apps);
+  applyUninstallModeToApps(STATE.appsList, mode);
+  STATE.appsList.forEach(app => {
+    const old = previous.get(app.id);
+    if (!old) return;
+    const paths = new Map((old.subpaths || []).map(sp => [normalizeComparePath(sp.path), sp]));
+    (app.subpaths || []).forEach(sp => {
+      const prior = paths.get(normalizeComparePath(sp.path));
+      // A late scan must not add a new path to the user's selection.
+      sp.checked = sp.checked && !!prior && prior.kind === sp.kind && prior.checked !== false && !(app.running && mode !== 'cache_only');
+    });
+    app.checked = old.checked && app.tier !== 'protected' && !(app.running && mode !== 'cache_only') && selectedSubpaths(app, mode).length > 0;
+  });
+  STATE.selectedAppIdx = Math.max(0, STATE.appsList.findIndex(app => app.id === selectedId));
+  applyAppSort();
+}
 function selectAppRow(idx) { STATE.selectedAppIdx = idx; renderModule(); }
 // 运行中的应用包被后端标为受保护，选中路径合计只剩缓存/启动项（0 B、81.9 KB），不是它的卸载体积。
 // 这类应用在标准/彻底卸载下显示「退出后可卸载」，排序按已测量的应用大小。
@@ -5300,9 +5407,10 @@ function quitApp(idx) {
 }
 function toggleAppCheck(idx, ev) {
   if (ev) ev.stopPropagation();
+  if (!softwareAppsUsable()) return;
   const app = STATE.appsList[idx];
   const mode = STATE.uninstallMode || 'standard';
-  if (!app || (app.running && mode !== 'cache_only')) return;
+  if (!app || app.tier === 'protected' || (app.running && mode !== 'cache_only')) return;
   const nextChecked = !app.checked;
   if (nextChecked && Array.isArray(app.subpaths) && selectedSubpaths(app, mode).length === 0) {
     app.subpaths.forEach(sp => {
@@ -5313,6 +5421,7 @@ function toggleAppCheck(idx, ev) {
     });
   }
   app.checked = nextChecked && selectedSubpaths(app, mode).length > 0;
+  if (STATE.scanRunning && STATE.appsScanReady) editedAppSelections.add(app.id);
   STATE.selectedAppIdx = idx;
   persistState();
   updateSidebarBadges();
@@ -5386,25 +5495,29 @@ function setUninstallMode(mode) {
 }
 
 function toggleAppSubpathCheck(appIdx, subIdx) {
+  if (!softwareAppsUsable()) return;
   const app = STATE.appsList[appIdx];
   if (!app || !app.subpaths || !app.subpaths[subIdx]) return;
-  if (app.subpaths[subIdx].tier === 'protected' || app.subpaths[subIdx].cleaned) return;
+  if (app.tier === 'protected' || app.subpaths[subIdx].tier === 'protected' || app.subpaths[subIdx].cleaned) return;
   app.subpaths[subIdx].checked = !app.subpaths[subIdx].checked;
   const mode = STATE.uninstallMode || 'standard';
   app.checked = !(app.running && mode !== 'cache_only') && selectedSubpaths(app, mode).length > 0;
+  if (STATE.scanRunning && STATE.appsScanReady) editedAppSelections.add(app.id);
   persistState();
   updateSidebarBadges();
   renderModule();
 }
 
 function toggleAppCollapseRoot(appIdx, root) {
+  if (!softwareAppsUsable()) return;
   const app = STATE.appsList[appIdx];
-  if (!app || STATE.uninstallMode !== 'complete') return;
+  if (!app || app.tier === 'protected' || STATE.uninstallMode !== 'complete') return;
   const children = (app.subpaths || []).filter(sp => sp.collapseRoot === root && !sp.cleaned);
   if (!children.length || children.some(sp => sp.tier === 'protected')) return;
   const checked = !children.every(sp => sp.checked !== false);
   children.forEach(sp => { sp.checked = checked; });
   app.checked = !app.running && selectedSubpaths(app, 'complete').length > 0;
+  if (STATE.scanRunning && STATE.appsScanReady) editedAppSelections.add(app.id);
   persistState(); updateSidebarBadges(); renderModule();
 }
 
@@ -5426,7 +5539,7 @@ function appUninstallPathsHTML(app, appIdx, mode) {
   const retained = allowed.filter(({ sp }) => mode === 'cache_only' && sp.kind !== 'cache' || mode === 'standard' && sp.kind === 'config' && app.keepPersonal);
   const removable = allowed.filter(item => !retained.includes(item));
   const row = ({ sp, idx }, section) => `<div class="app-path-entry" data-uninstall-path="${escHtml(sp.path)}"><div class="subpath-item">
-    <div class="subpath-left">${section === 'remove' ? `<input type="checkbox" aria-label="${escHtml(sp.path)}" ${sp.checked !== false ? 'checked' : ''} onchange="toggleAppSubpathCheck(${appIdx}, ${idx})" />` : section === 'protected' ? UI_ICON('lock') : `<span class="badge badge-safe">${t('保留')}</span>`}
+    <div class="subpath-left">${section === 'remove' ? `<input type="checkbox" aria-label="${escHtml(sp.path)}" ${sp.checked !== false ? 'checked' : ''} ${softwareAppsUsable() ? '' : 'disabled'} onchange="toggleAppSubpathCheck(${appIdx}, ${idx})" />` : section === 'protected' ? UI_ICON('lock') : `<span class="badge badge-safe">${t('保留')}</span>`}
     <span class="badge ${sp.kind === 'cache' ? 'badge-safe' : 'badge-review'}">${sp.kind === 'app' ? t('应用') : sp.kind === 'cache' ? t('缓存') : sp.kind === 'launch' ? t('启动项') : t('个人配置')}</span>
     <button type="button" class="path-label" title="${escHtml(sp.path)}" onclick="event.stopPropagation(); revealInFinder('${jsq(sp.path)}')">${escHtml(sp.path)}</button></div>
     <span class="subpath-right">${escHtml(spSizeText(sp))}</span>
@@ -5448,7 +5561,7 @@ function appUninstallPathsHTML(app, appIdx, mode) {
     const checked = children.every(child => child.sp.checked !== false);
     const mixed = !checked && children.some(child => child.sp.checked !== false);
     const size = fmtPartialGb(children.reduce((sum, child) => sum + (Number(child.sp.sizeGb) || 0), 0), children.some(child => child.sp.partial));
-    return `<details data-collapse-root="${escHtml(root)}"><summary class="subpath-item"><span class="subpath-left"><input type="checkbox" ${checked ? 'checked' : ''} ${mixed ? 'data-indeterminate="true"' : ''} aria-checked="${mixed ? 'mixed' : String(checked)}" aria-label="${escHtml(root)}" onclick="event.stopPropagation()" onchange="toggleAppCollapseRoot(${appIdx}, '${jsq(root)}')" /><button type="button" class="path-label" title="${escHtml(root)}" onclick="event.stopPropagation(); revealInFinder('${jsq(root)}')">${escHtml(root)}</button><span class="badge badge-review">${t('含缓存与配置')}</span></span><span class="subpath-right">${escHtml(size)}</span></summary>${children.map(child => row(child, 'remove')).join('')}</details>`;
+    return `<details data-collapse-root="${escHtml(root)}"><summary class="subpath-item"><span class="subpath-left"><input type="checkbox" ${checked ? 'checked' : ''} ${mixed ? 'data-indeterminate="true"' : ''} aria-checked="${mixed ? 'mixed' : String(checked)}" aria-label="${escHtml(root)}" onclick="event.stopPropagation()" ${softwareAppsUsable() ? '' : 'disabled'} onchange="toggleAppCollapseRoot(${appIdx}, '${jsq(root)}')" /><button type="button" class="path-label" title="${escHtml(root)}" onclick="event.stopPropagation(); revealInFinder('${jsq(root)}')">${escHtml(root)}</button><span class="badge badge-review">${t('含缓存与配置')}</span></span><span class="subpath-right">${escHtml(size)}</span></summary>${children.map(child => row(child, 'remove')).join('')}</details>`;
   }).join('');
   return `${removable.length ? `<section class="uninstall-path-section" data-uninstall-section="remove"><h3>${t('本次将移除（可按需微调）')}</h3>${removeHTML}</section>` : ''}
     ${retained.length ? `<section class="uninstall-path-section" data-uninstall-section="keep"><h3>${t('当前模式保留')}</h3><div class="row-sub">${mode === 'cache_only' ? t('切换至「标准卸载」或「彻底卸载」可一并处理应用与数据。') : t('切换至「彻底卸载」可一并清理个人配置与容器。')}</div>${retained.map(item => row(item, 'keep')).join('')}</section>` : ''}
@@ -5577,27 +5690,28 @@ function permissionPaneLabel(pane) {
 }
 
 // 旧载荷没有 kind，保留未分类（''）供逐个核对读取原因。
-const WARNING_KIND_ORDER = ['permission', 'config', 'error', 'timeout', '', 'limit', 'system'];
+const WARNING_KIND_ORDER = ['permission', 'access', 'config', 'error', 'timeout', '', 'limit', 'system'];
 function warningKind(w) { return w && WARNING_KIND_ORDER.includes(w.kind) ? w.kind : ''; }
 function warningSummary(list) {
-  const s = { permission: 0, config: 0, error: 0, timeout: 0, legacy: 0, limit: 0, system: 0 };
+  const s = { permission: 0, access: 0, config: 0, error: 0, timeout: 0, legacy: 0, limit: 0, system: 0 };
   (Array.isArray(list) ? list : STATE.scanReadWarnings).forEach(w => { s[warningKind(w) || 'legacy']++; });
-  s.actionable = s.permission + s.config + s.error + s.timeout + s.legacy;
+  s.actionable = s.permission + s.access + s.config + s.error + s.timeout + s.legacy;
   s.total = s.actionable + s.limit + s.system;
   return s;
 }
 // 标题与徽章不计入 system（无需处理）；limit 只说明体积是下限，不说「受限」。
 function warningHeadline(s) {
   if (s.permission) return t('{n} 个路径读取被拒绝，请按路径核对权限', { n: s.permission });
-  if (s.config || s.error || s.timeout || s.legacy) return t('部分路径未完成测量，请先查看原因');
+  if (s.access || s.config || s.error || s.timeout || s.legacy) return t('部分路径未完成测量，请先查看原因');
   if (s.limit) return t('权限正常；{n} 个较大目录只测量了部分体积（不影响清理）', { n: s.limit });
   return '';
 }
 function warningBadge(s) {
-  return s.permission ? t('部分路径无读取权限') : s.config || s.error || s.timeout || s.legacy ? t('部分测量受限') : s.limit ? t('部分体积为下限') : '';
+  return s.permission ? t('部分路径无读取权限') : s.access || s.config || s.error || s.timeout || s.legacy ? t('部分测量受限') : s.limit ? t('部分体积为下限') : '';
 }
 function warningKindText(kind) {
   if (kind === 'permission') return { title: t('没有读取权限'), note: t('目录不存在会跳过；读取被拒绝还可能涉及目录访问控制，完全磁盘访问权限不会绕过所有限制。') };
+  if (kind === 'access') return { title: t('目录权限或所有者限制'), note: t('这些目录因自身权限或所有者限制无法读取，开启完全磁盘访问权限也无法放行；可在访达中查看「显示简介 → 共享与权限」调整，或移除不再使用的目录后重新扫描。') };
   if (kind === 'limit') return { title: t('只测量了部分体积'), note: t('触达测量上限或超时，体积是下限；没有被拒绝，也不影响清理。') };
   if (kind === 'system') return { title: t('macOS 系统保护'), note: t('这些位置即使授予完全磁盘访问权限也无法读取，无需处理。') };
   if (kind === 'error') return { title: t('读取出错'), note: t('读取时出现其它错误，见各组原因。') };
@@ -5607,7 +5721,7 @@ function warningKindText(kind) {
 }
 function warningRowAction(group, rt) {
   if (group.pane) return `<button class="btn permission-group-pane"${rt ? ` data-runtime-action="${escHtml('scan-pane:' + group.key)}"` : ''} onclick="openPrivacySettingsForPane('${group.pane}')">${rt ? t('核对{pane}', { pane: permissionPaneLabel(group.pane) }) : permissionPaneLabel(group.pane)}</button>`;
-  return `<span class="row-sub">${group.kind === 'system' ? t('无需处理') : group.kind === 'limit' ? t('不影响清理') : t('查看读取原因')}</span>`;
+  return `<span class="row-sub">${group.kind === 'access' ? t('核对目录权限') : group.kind === 'system' ? t('无需处理') : group.kind === 'limit' ? t('不影响清理') : t('查看读取原因')}</span>`;
 }
 // 运行时面板与模块内提示共用：按 kind 分节，每节一句说明；没有 kind 时不加节标题。
 function scanWarningSectionsHTML(rt, list = STATE.scanReadWarnings) {
@@ -5709,13 +5823,22 @@ function restrictedRecoveryHTML(items, rescanPath) {
   const primaryPane = groups.some(group => group.pane === 'fullDiskAccess') ? 'fullDiskAccess' : 'filesAndFolders';
   const secondaryPane = primaryPane === 'fullDiskAccess' ? 'filesAndFolders' : 'fullDiskAccess';
   const permissions = groups.some(group => group.pane);
+  const note = permissions
+    ? t('完全磁盘访问权限要退出并重新打开 orbit 才生效，开关已打开也一样；之后再重新扫描。若设置列表里没有当前应用，先在访达中显示它，再用“+”添加。')
+    : groups.every(group => group.kind === 'access')
+      ? t('这些目录受自身读写/进入权限或所有者限制，开启完全磁盘访问权限也无法放行。可点击「在访达中显示」检查「显示简介 → 共享与权限」，或移除无用目录后重新扫描。')
+      : groups.every(group => group.kind === 'system')
+        ? t('这些位置即使授予完全磁盘访问权限也无法读取，无需处理。')
+        : groups.every(group => ['access', 'system'].includes(group.kind))
+          ? t('部分目录受自身权限或所有者限制（可在访达中核对），其余受 macOS 系统保护，完全磁盘访问权限均无法放行；见各组原因。')
+          : t('这些路径未完成读取，可能达到上限、超时或发生读取错误；见各组原因。权限设置不会消除遍历上限，可进入目录分层检查。');
   return `
     <div class="permission-recovery" role="region" aria-label="${t('读取权限与受限路径')}">
       <div class="permission-recovery-head">
         <span class="permission-recovery-icon">${UI_ICON('lock')}</span>
         <div>
           <strong>${t('{n} 个路径未读取，当前体积只是已测量下限', { n: Array.isArray(items) ? items.length : 0 })}</strong>
-          <p>${permissions ? t('完全磁盘访问权限要退出并重新打开 orbit 才生效，开关已打开也一样；之后再重新扫描。若设置列表里没有当前应用，先在访达中显示它，再用“+”添加。') : groups.every(group => group.kind === 'system') ? t('这些位置即使授予完全磁盘访问权限也无法读取，无需处理。') : t('这些路径未完成读取，可能达到上限、超时或发生读取错误；见各组原因。权限设置不会消除遍历上限，可进入目录分层检查。')}</p>
+          <p>${note}</p>
           ${permissions && STATE.runtimeStatus?.adhoc ? `<small>${t('当前构建使用临时签名；重新打包后，macOS 可能再次要求授权。')}</small>` : ''}
         </div>
       </div>
@@ -5726,7 +5849,7 @@ function restrictedRecoveryHTML(items, rescanPath) {
         <button class="btn" onclick="relaunchApp()">${t('重新打开 orbit')}</button>` : ''}
         <button class="btn btn-quiet" onclick="requestDiskAnalyze('${jsq(rescanPath || '')}', true)">${t('重新扫描')}</button>
       </div>
-      <details class="permission-groups">
+      <details class="permission-groups"${groups.length <= 5 ? ' open' : ''}>
         <summary>${t('按目录定位受限项 · {n} 组', { n: groups.length })}</summary>
         <div class="permission-group-list">
           ${groups.map(group => `
@@ -5735,7 +5858,7 @@ function restrictedRecoveryHTML(items, rescanPath) {
                 ${UI_ICON('folder')}
                 <span><b>${escHtml(group.label)}</b><small>${t('{n} 个路径', { n: group.count })}${group.reason ? ' · ' + escHtml(t(group.reason)) : ''}</small></span>
               </button>
-              ${group.pane ? `<button class="btn permission-group-pane" onclick="openPrivacySettingsForPane('${group.pane}')" title="${t('打开推荐权限面板')}">${permissionPaneLabel(group.pane)}</button>` : `<span class="row-sub">${t('分层检查')}</span>`}
+              ${group.pane ? `<button class="btn permission-group-pane" onclick="openPrivacySettingsForPane('${group.pane}')" title="${t('打开推荐权限面板')}">${permissionPaneLabel(group.pane)}</button>` : group.kind === 'access' ? `<div class="permission-group-actions"><button class="btn permission-group-pane" onclick="revealInFinder('${jsq(group.path)}')">${t('在访达中显示')}</button><button class="btn permission-group-pane" onclick="copyPath('${jsq(group.path)}')">${t('复制路径')}</button></div>` : `<span class="row-sub">${group.kind === 'system' ? t('无需处理') : t('分层检查')}</span>`}
             </div>`).join('')}
         </div>
       </details>
@@ -7126,6 +7249,19 @@ function renderModule() {
     } else if (panelMode === 'slim') {
       renderSlimPanel(stage, dualModeSwitchHtml, { topTitle, primaryBtnText, heroHeadline, heroDesc, heroStatLabel, heroStatValue, heroStatSub });
     } else {
+      const appsReady = softwareAppsUsable();
+      const scanStatusHTML = !STATE.appsScanReady && !STATE.scanCompleted
+        ? `<span class="badge app-scan-status" role="status">${t('正在更新列表…')}</span>`
+        : STATE.scanRunning && !STATE.scanCompleted ? `<span class="badge app-scan-status" role="status">${t('已就绪 · 其他模块扫描中')}</span>` : '';
+      if (!STATE.appsScanReady && !STATE.scanCompleted && !STATE.appsList.length) {
+        heroHeadline.textContent = t('正在扫描已安装应用与关联残留…');
+        heroDesc.textContent = t('选择处理方式：标准卸载移除应用并保留个人配置；彻底卸载同时清除 Library 数据；仅清缓存则保留应用。');
+        heroStatLabel.textContent = t('当前所选卸载体积');
+        heroStatValue.textContent = '—';
+        heroStatSub.textContent = t('等待扫描');
+        stage.innerHTML = dualModeSwitchHtml + appScanSkeletonHTML();
+        return;
+      }
       const visibleApps = STATE.appsList.map((app, idx) => ({ app, idx })).filter(({ app }) => matchesSearch(app));
       const selAppEntry = visibleApps.find(e => e.idx === STATE.selectedAppIdx) || visibleApps[0] || null;
       const selApp = selAppEntry ? selAppEntry.app : (STATE.appsList[STATE.selectedAppIdx] || STATE.appsList[0]);
@@ -7160,20 +7296,12 @@ function renderModule() {
         return;
       }
 
-      const iconFor = (name, bundleId, index) => {
-        const kind = appGlyphFor(name, bundleId);
-        return {
-          bg: appPlateFor(name),
-          svg: get_skeuo_svg(kind, 'app' + index),
-          mark: String(name || '?').trim().charAt(0).toUpperCase()
-        };
-      };
-
       stage.innerHTML = dualModeSwitchHtml + servicesCardHTML() + configRefsCardHTML() + `
         <div class="master-detail-grid">
           <div class="panel-card">
             <div class="panel-header">
               <span title="${t('扫描 /Applications（含 Utilities）与 ~/Applications；系统及受保护应用保留，不是全机应用索引')}">${t('应用目录 · {n} 款', { n: STATE.appsList.length })}</span>
+              ${scanStatusHTML}
               <div class="analysis-list-tools" role="group" aria-label="${t('应用排序')}">
                 ${[['size', t('大小')], ['recent', t('最近使用')], ['name', t('名称')]].map(([key, label]) => `<button class="analysis-sort ${STATE.appSort === key ? 'active' : ''}" onclick="setAppSort('${key}')" aria-pressed="${STATE.appSort === key}">${label}</button>`).join('')}
               </div>
@@ -7187,17 +7315,13 @@ function renderModule() {
               ${visibleApps.length ? visibleApps.map(({ app, idx }) => {
                 const rowGb = calcAppGb(app);
                 const cache = appCacheSummary(app);
-                const selectable = !(app.running && mode !== 'cache_only') && app.subpaths.some(sp => !sp.cleaned && sp.tier !== 'protected'
+                const selectable = appsReady && app.tier !== 'protected' && !(app.running && mode !== 'cache_only') && app.subpaths.some(sp => !sp.cleaned && sp.tier !== 'protected'
                   && (mode !== 'cache_only' || sp.kind === 'cache') && (mode !== 'standard' || sp.kind !== 'config' || !app.keepPersonal));
                 return `
                 <div class="list-row ${idx === selAppIdx ? 'selected' : ''}"${movingAttr(app)} onclick="selectAppRow(${idx})">
                   <div class="row-left">
-                    <input type="checkbox" ${app.checked && selectable ? 'checked' : ''} ${selectable ? '' : 'disabled'} onclick="toggleAppCheck(${idx}, event)" style="width:15px;height:15px;cursor:pointer;" />
-                    ${app.icon
-                      ? `<img class="app-squircle-icon" src="${app.icon}" alt="${escHtml(app.name)}" loading="lazy" />`
-                      : `<div class="app-squircle-icon" style="background:${iconFor(app.name, app.bundleId, idx).bg};">
-                      ${iconFor(app.name, app.bundleId, idx).svg}
-                    </div>`}
+                    <input type="checkbox" ${app.checked && selectable ? 'checked' : ''} ${selectable ? '' : 'disabled'} onclick="toggleAppCheck(${idx}, event)" aria-label="${escHtml(app.name)}" style="width:15px;height:15px;cursor:pointer;" />
+                    ${appIconHTML(app, { prefix: 'app-row-' + idx })}
                     <div style="min-width:0;">
                       <div class="row-title has-meta">
                         <span class="row-name" title="${escHtml(app.name)}">${escHtml(app.name)}</span>
@@ -7225,11 +7349,7 @@ function renderModule() {
             </div>
             <div class="inspector-content">
               <div style="display:flex;align-items:center;gap:12px;padding-bottom:4px;">
-                ${selApp.icon
-                  ? `<img class="app-squircle-icon" src="${selApp.icon}" alt="${escHtml(selApp.name)}" style="width:46px;height:46px;border-radius:0;" />`
-                  : `<div class="app-squircle-icon" style="width:46px;height:46px;border-radius:0;background:${iconFor(selApp.name, selApp.bundleId, 0).bg};">
-                  ${iconFor(selApp.name, selApp.bundleId, 0).svg}
-                </div>`}
+                ${appIconHTML(selApp, { size: 46, radius: 11, prefix: 'app-detail-' + selAppIdx })}
                 <div style="min-width:0;flex:1;">
                   <div style="font-size:14.5px;font-weight:800;" >${escHtml(selApp.name)}.app <span style="font-size:11px;font-weight:500;color:var(--text-secondary);">${selApp.version ? 'v' + escHtml(selApp.version) : t('版本未知')}</span></div>
                   <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;" title="${escHtml(selApp.appPath)}">${escHtml(selApp.appPath)} · ${escHtml(selApp.bundleId)}</div>
@@ -7422,7 +7542,9 @@ function renderModule() {
 
       <div class="treemap-split">
         <div class="analysis-map">
-          <div class="treemap-stage" role="group" aria-label="${t('磁盘占用方块图：单击查看，双击或 Enter 进入目录，方向键移动，F 在访达中显示')}"></div>
+          <div class="treemap-frame">
+            <div class="treemap-stage" role="group" aria-label="${t('磁盘占用方块图：单击查看，双击或 Enter 进入目录，方向键移动，F 在访达中显示')}"></div>
+          </div>
           <div class="analysis-map-note"><span id="tilePreview" class="crumb-preview" aria-live="polite"></span></div>
         </div>
 
@@ -7547,6 +7669,8 @@ function renderModule() {
         <div id="topProcList">${topProcRowsHTML(sortedProcs)}</div>
       </div>
     `;
+    const top = document.getElementById('topProcList');
+    patchProcRows(top, sortedProcs, topProcLimit(), topProcRowsHTML(sortedProcs));
     if (procDrawerOpen()) renderProcDrawer();
   } else if (mod === 'purge') {
     const selPurge = STATE.purgeItems.find((item, idx) => idx === STATE.selectedPurgeIdx && matchesSearch(item)) || STATE.purgeItems.find(matchesSearch);
@@ -7973,7 +8097,8 @@ function buildRestoreData(plan, movedEntries, movedPaths) {
 }
 
 function buildCleanEntries(module = STATE.module) {
-  if (!scanResultsUsable()) { showToast(t('请等待本机扫描结果返回后再预览')); return; }
+  const ready = module === 'software' && (STATE.softwarePanelMode || 'apps') === 'apps' ? softwareAppsUsable() : scanResultsUsable();
+  if (!ready) { showToast(t('请等待本机扫描结果返回后再预览')); return; }
   if (pendingTrashRequests.size) { showToast(t('已有操作正在等待系统回执，请稍后再试')); return; }
   const mode = STATE.uninstallMode || 'standard';
   const entries = [];          // 一个界面实体 = 一个 entry；entry.paths 才是发给 Go 的绝对路径
@@ -8537,6 +8662,8 @@ document.addEventListener('keydown', (e) => {
     STATE.scanRunning = true;
     // 移入废纸篓后的自动重扫只是后台刷新：列表已按回执更新，可以继续操作；用户手动重扫仍要等新结果。
     STATE.scanRefresh = STATE.scanCompleted && refreshing;
+    STATE.appsScanReady = !!STATE.scanRefresh;
+    editedAppSelections.clear();
     STATE.scanCompleted = false;
     clearTimeout(scanTimer);
     if (!STATE.scanRefresh) scanTimer = setTimeout(() => showToast(t('本机扫描仍在进行，目录较多时需要更久。现有结果仅供查看，请等待回执。')), 20000);
@@ -8606,12 +8733,13 @@ document.addEventListener('keydown', (e) => {
     const items = lists[STATE.module];
     if (items) {
       const eligible = items.some(item => item.checked && !item.cleaned && (Array.isArray(item.subpaths) ? selectedSubpaths(item, STATE.module === 'software' && STATE.softwarePanelMode !== 'leftovers' ? STATE.uninstallMode : undefined).length > 0 : item.sizeGb > 0));
-      const needsScan = !STATE.scanCompleted && !items.length;
+      const appsPage = STATE.module === 'software' && (STATE.softwarePanelMode || 'apps') === 'apps';
+      const needsScan = !(appsPage ? softwareAppsUsable() : STATE.scanCompleted) && !items.length;
       const refreshEmpty = refreshing && !items.length && !pendingTrashRequests.size;
       pbt.textContent = busyTrash() ? t('正在移入废纸篓') : pendingTrashRequests.size ? t('等待回执') : refreshEmpty ? t('正在刷新扫描结果') : needsScan && !scanning ? t('开始扫描') : t('预览所选');
-      const ready = scanResultsUsable() && (STATE.scanCompleted || items.length > 0);
+      const ready = (appsPage ? softwareAppsUsable() : scanResultsUsable()) && (STATE.scanCompleted || items.length > 0);
       pbtn.disabled = scanning && !ready || pendingTrashRequests.size > 0 || refreshEmpty || (!needsScan && (!ready || !eligible));
-      if (!items.length || !['clean', 'ai_moon'].includes(STATE.module)) document.getElementById('heroHeadline').textContent = scanning && (!STATE.scanCompleted || !items.length) ? t('正在扫描本机目录') : items.length ? t('选择项目，先看影响再处理') : STATE.module === 'ai_moon' && STATE.aiExcludedRoots.length ? t('已识别 AI 缓存被保护排除，未计入候选') : STATE.module === 'clean' && STATE.cleanExcludedRoots.length ? t('部分扫描目录被保护排除，未计入候选') : warningHeadline(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? t('本次扫描未发现候选项') : t('正在等待本机扫描'));
+      if (!items.length || !['clean', 'ai_moon'].includes(STATE.module)) document.getElementById('heroHeadline').textContent = scanning && (!STATE.scanCompleted || !items.length) && !(appsPage && STATE.appsScanReady) ? t('正在扫描本机目录') : items.length ? t('选择项目，先看影响再处理') : STATE.module === 'ai_moon' && STATE.aiExcludedRoots.length ? t('已识别 AI 缓存被保护排除，未计入候选') : STATE.module === 'clean' && STATE.cleanExcludedRoots.length ? t('部分扫描目录被保护排除，未计入候选') : warningHeadline(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? t('本次扫描未发现候选项') : t('正在等待本机扫描'));
     } else {
       pbtn.disabled = STATE.module === 'optimize' && (optimizeBusy() || !optimizeSelectedIds().length);
       pbt.textContent = STATE.module === 'optimize' ? STATE.optimize.running ? t('正在维护') : t('执行所选') : STATE.module === 'analyze' ? STATE.analyzeLoading ? t('取消扫描') : t('重新扫描') : STATE.module === 'status' ? t('刷新状态') : t('复制记录');
@@ -8678,7 +8806,7 @@ document.addEventListener('keydown', (e) => {
       card.appendChild(hint);
     });
     stage.querySelectorAll('.list-body').forEach(n => {
-      if (n.textContent.trim() === '' && !n.querySelector('svg,img,input')) n.innerHTML = listPlaceholder();
+      if (n.textContent.trim() === '' && !n.querySelector('svg,img,input,.skel-row')) n.innerHTML = listPlaceholder();
     });
     if (scanning || refreshing && STATE.module !== 'analyze' && !STATE.searchQuery) stage.querySelectorAll('.scan-empty').forEach(card => { card.innerHTML = listPlaceholder(); });
     stage.querySelectorAll('.master-detail-grid').forEach(grid => {
@@ -9067,10 +9195,14 @@ setInterval(() => { window.stepLiveTelemetry(); }, 1500);
 
   let resizeTimer;
   window.addEventListener('resize', () => {
-    if (STATE.module !== 'analyze' || !document.querySelector('.treemap-stage')) return;
+    if (STATE.module !== 'status' && (STATE.module !== 'analyze' || !document.querySelector('.treemap-stage'))) return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (STATE.module === 'analyze') renderModule();
+      else if (STATE.module === 'status') {
+        const top = document.getElementById('topProcList'), list = sortedProcessesList();
+        if (top) patchProcRows(top, list, topProcLimit(), topProcRowsHTML(list));
+      }
     }, 120);
   });
 })();

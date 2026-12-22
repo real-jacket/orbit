@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -46,12 +48,18 @@ type FullScanPayload struct {
 // BuildFullScanPayload measures the whole machine for the frontend's scan
 // complete event.
 func (s *Scanner) BuildFullScanPayload() FullScanPayload {
+	return s.BuildFullScanPayloadWithAppsReady(nil)
+}
+
+// BuildFullScanPayloadWithAppsReady publishes an independent application
+// snapshot as soon as that section finishes, before waiting for other modules.
+func (s *Scanner) BuildFullScanPayloadWithAppsReady(onApps func(apps []map[string]any, homePath string)) FullScanPayload {
 	var payload FullScanPayload
-	fsread.WithBackgroundPriority(func() { payload = s.buildFullScanPayload() })
+	fsread.WithBackgroundPriority(func() { payload = s.buildFullScanPayload(onApps) })
 	return payload
 }
 
-func (s *Scanner) buildFullScanPayload() FullScanPayload {
+func (s *Scanner) buildFullScanPayload(onApps func([]map[string]any, string)) FullScanPayload {
 	fullScanMu.Lock()
 	defer fullScanMu.Unlock()
 	policy := s.refreshWhitelist()
@@ -78,12 +86,28 @@ func (s *Scanner) buildFullScanPayload() FullScanPayload {
 	}
 	// The sections read the disk independently: each keeps its own claims and
 	// shares only locked state (whitelist, read warnings, icon cache), so they
-	// run side by side, slowest first. The view shares one `ps` table and one
+	// run side by side, with apps first. The view shares one `ps` table and one
 	// lsof snapshot between them.
 	view.projects = sync.OnceValue(func() projectDiscovery { return view.discoverProjects(purgeRoots.AbsolutePaths()) })
 	runScanSections([]func(){
+		func() {
+			payload.AppsList = view.scanInstalledApps()
+			if onApps != nil {
+				apps := slices.Clone(payload.AppsList)
+				for i, app := range apps {
+					apps[i] = maps.Clone(app)
+					if paths, ok := app["subpaths"].([]map[string]any); ok {
+						paths = slices.Clone(paths)
+						for j, path := range paths {
+							paths[j] = maps.Clone(path)
+						}
+						apps[i]["subpaths"] = paths
+					}
+				}
+				onApps(apps, s.home)
+			}
+		},
 		func() { payload.CleanGroups = view.scanCleanGroups() },
-		func() { payload.AppsList = view.scanInstalledApps() },
 		func() { payload.AIMoonBands = view.scanAICaches() },
 		func() { payload.PurgeItems = view.scanBuildArtifactsWithRoots(purgeRoots.AbsolutePaths()) },
 		func() { payload.OrphanLeftovers = view.scanOrphanedLeftovers() },

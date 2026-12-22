@@ -10,6 +10,15 @@ struct Scenario: Decodable {
     let height: Double
     let script: String
 }
+// Deterministic missing icons, without contacting the app or user filesystem.
+final class MissingIconHandler: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        let response = HTTPURLResponse(url: task.request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+        task.didReceive(response)
+        task.didFinish()
+    }
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
 final class Suite: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let web: WKWebView
     let window: NSWindow
@@ -26,6 +35,7 @@ final class Suite: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         scenarios = try JSONDecoder().decode([Scenario].self, from: Data(contentsOf: directory.appendingPathComponent("suite.json")))
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(MissingIconHandler(), forURLScheme: "orbit-icon")
         let bootstrap = "window.__qa={actions:[],errors:[],motionQueries:[]};const nativeMatchMedia=window.matchMedia.bind(window);window.matchMedia=query=>{const media=nativeMatchMedia(query);if(query==='(prefers-reduced-motion: reduce)')__qa.motionQueries.push(media);return media;}; window.addEventListener('error',e=>__qa.errors.push(e.message)); window.addEventListener('unhandledrejection',e=>__qa.errors.push(String(e.reason))); const originalError=console.error; console.error=(...args)=>{__qa.errors.push(args.map(String).join(' ')); originalError(...args);};"
         config.userContentController.addUserScript(WKUserScript(source: bootstrap, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1380, height: 860), configuration: config)
@@ -37,7 +47,15 @@ final class Suite: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         web.loadFileURL(html, allowingReadAccessTo: html.deletingLastPathComponent())
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let payload = message.body as? [String: Any], payload["action"] as? String == "qaSetAppearance",
+        guard let payload = message.body as? [String: Any] else { return }
+        if payload["action"] as? String == "qaSetViewport",
+           let width = payload["width"] as? Double, let height = payload["height"] as? Double,
+           (width == 880 && height == 720) || (width == 1440 && height == 1100) {
+            window.setContentSize(NSSize(width: width, height: height))
+            web.setFrameSize(NSSize(width: width, height: height))
+            return
+        }
+        guard payload["action"] as? String == "qaSetAppearance",
               let theme = payload["theme"] as? String, ["system", "light", "dark"].contains(theme) else { return }
         NSApp.appearance = theme == "system" ? nil : NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
     }
@@ -106,5 +124,5 @@ final class Suite: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let suite = try Suite(html: URL(fileURLWithPath: CommandLine.arguments[1]), directory: URL(fileURLWithPath: CommandLine.arguments[2]))
-Timer.scheduledTimer(withTimeInterval: 420, repeats: false) { _ in print("suite timeout"); exit(1) }
+Timer.scheduledTimer(withTimeInterval: 600, repeats: false) { _ in print("suite timeout"); exit(1) }
 app.run()

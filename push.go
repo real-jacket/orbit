@@ -430,7 +430,9 @@ func runSystemScan() {
 	go func() {
 		for {
 			evaluate("window.onNativeRealScanStarted ? window.onNativeRealScanStarted() : undefined")
-			payload := scanner.Shared.BuildFullScanPayload()
+			payload := scanner.Shared.BuildFullScanPayloadWithAppsReady(func(apps []map[string]any, homePath string) {
+				evaluate("window.onNativeAppsScanReady ? window.onNativeAppsScanReady(" + jsonOf(map[string]any{"appsList": apps, "homePath": homePath}) + ") : undefined")
+			})
 			script := "window.onNativeRealScanComplete ? window.onNativeRealScanComplete(" + jsonOf(payload) + ") : undefined"
 			systemScanQueue.Lock()
 			systemScanQueue.lastScript = script
@@ -489,10 +491,14 @@ func classifyRestricted(list []analyze.RestrictionInfo) {
 		return
 	}
 	granted := scanner.Shared.FullDiskReadCheck()["passed"] == true
+	classifyRestrictedWithGrant(list, granted)
+}
+
+func classifyRestrictedWithGrant(list []analyze.RestrictionInfo, granted bool) {
 	for i := range list {
 		switch {
 		case list[i].Reason == analyze.ReasonNotOwner:
-			list[i].Kind = "system"
+			list[i].Kind = "access"
 		case list[i].Reason == analyze.ReasonDenied && granted:
 			list[i].Kind, list[i].Reason = "system", "macOS 系统保护的目录，授予完全磁盘访问权限后也无法读取；未计入本次扫描"
 		case list[i].Reason == analyze.ReasonDenied:

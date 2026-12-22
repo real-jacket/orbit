@@ -202,6 +202,69 @@ add('apps-search', `switchModule('software'); handleSearch('canvas editor'); qaA
 add('apps-selection-confirm', `switchModule('software'); toggleAppCheck(0); openConfirmSheet(); await new Promise(r=>setTimeout(r,80)); qaAssert(document.querySelector('.app-shell').inert,'modal isolates background'); qaAssert(document.activeElement.textContent.includes('取消'),'cancel is initial focus'); qaAssert(document.getElementById('confirmModalItemsList').textContent.includes('Canvas Editor 0.app'),'exact app path is previewed');`);
 add('apps-no-bundle-confirm', `switchModule('software'); toggleAppCheck(0); toggleAppSubpathCheck(0,0); openConfirmSheet(); qaAssert(!document.getElementById('confirmModalItemsList').textContent.includes('/Applications/'),'unchecked bundle not previewed');qaAssert(document.getElementById('confirmModalTitle').textContent.includes('缓存与配置'),'preview cannot claim the app will be uninstalled');qaAssert(document.getElementById('heroStatSub').textContent.includes('保留应用'),'selection summary describes the actual selected paths');`);
 add('apps-cache-only', `switchModule('software'); setUninstallMode('cache_only'); toggleAppCheck(0); qaAssert(selectedSubpaths(STATE.appsList[0],STATE.uninstallMode).every(p=>p.kind==='cache'),'cache mode preserves config and app'); openConfirmSheet();`);
+const appsScanningSetup = `
+  window.isNativeMacApp=false;onNativeRealScanStarted();
+  STATE.appSort='name';STATE.selectedAppIdx=1;
+`;
+const appsScanCases = {
+  cold: `
+    STATE.appsList=[];switchModule('software');await qaSettle();
+    const skeleton=document.querySelector('.app-scan-skeleton');
+    qaAssert(skeleton&&skeleton.getAttribute('aria-busy')==='true','cold startup displays the uninstall skeleton');
+    const panes=[...skeleton.children].filter(el=>el.classList.contains('panel-card'));
+    qaAssert(panes.length===2&&panes.every(el=>el.clientWidth>0&&el.clientHeight>0)&&skeleton.querySelectorAll('.skel-row').length===6,'both panes and six application rows are visible');
+    qaAssert(!skeleton.querySelector('.empty-state'),'generic empty-list decoration preserves the app skeleton');
+    qaAssert(skeleton.querySelectorAll('.bento-cell').length===4,'the inspector includes four measured-value placeholders');
+    qaAssert([...skeleton.querySelectorAll('.skel-row .skel-app-icon')].every(el=>el.clientWidth===38&&el.clientHeight===38),'icon placeholders reserve the real row size');
+    qaAssert(skeleton.textContent.includes(t('正在扫描已安装应用与关联残留…')),'the status describes the pending app scan');
+    qaAssert(!document.getElementById('moduleStage').textContent.includes(t('当前没有可显示的应用'))&&!document.getElementById('moduleStage').textContent.includes(t('所选应用已处理完毕')),'pending apps never show a completed or empty state');
+    qaAssert(!skeleton.querySelector('img,input'),'the skeleton contains neither broken images nor active selections');
+    qaAssert(document.getElementById('primaryBtnText').closest('button').disabled,'cold startup cannot preview removal');
+  `,
+  cached: `
+    const missing='orbit-icon://localhost/0000000000000000.png';
+    STATE.appsList=structuredClone(qaFixture.appsList.slice(0,2));STATE.appsList[1].icon=missing;
+    switchModule('software');
+    for(let i=0;i<100&&document.querySelector('img[src="'+missing+'"]');i++)await new Promise(r=>setTimeout(r,20));
+    qaAssert(failedAppIcons.has(missing)&&!document.querySelector('img[src="'+missing+'"]'),'a real 404 image event removes every broken image');
+    const row=document.querySelectorAll('#moduleStage .list-row')[1],slot=row.querySelector('.app-icon-slot');
+    qaAssert(slot.clientWidth===38&&slot.clientHeight===38&&!slot.classList.contains('has-icon'),'the failed image keeps the same row geometry');
+    qaAssert(getComputedStyle(slot.querySelector('.app-icon-fallback')).visibility==='visible','the vector fallback remains visible');
+    const detail=document.querySelector('.inspector-content .app-icon-slot');
+    qaAssert(detail.clientWidth===46&&detail.clientHeight===46&&!detail.querySelector('img'),'the detail has a full-size vector fallback');
+    qaAssert(document.querySelector('.app-scan-status').textContent===t('正在更新列表…'),'a cached list names its refresh state');
+    qaAssert([...document.querySelectorAll('#moduleStage input[type="checkbox"]')].every(el=>el.disabled),'cached app and path checkboxes are read-only');
+    qaAssert(document.getElementById('primaryBtnText').closest('button').disabled,'a cached list cannot preview removal');
+    toggleAppCheck(1);qaAssert(STATE.appsList.every(app=>!app.checked),'an old list cannot authorize a new choice');
+    renderModule();qaAssert(!document.querySelector('img[src="'+missing+'"]'),'rerendering does not retry a known failed image');
+  `,
+  ready: `
+    STATE.appsList=structuredClone(qaFixture.appsList.slice(0,2));switchModule('software');
+    const selected=STATE.appsList[1].id,apps=structuredClone([qaFixture.appsList[3],qaFixture.appsList[0],qaFixture.appsList[1]]);
+    onNativeAppsScanReady({appsList:apps,homePath:qaFixture.homePath});await qaSettle();
+    qaAssert(STATE.appsScanReady&&!STATE.scanCompleted&&STATE.scanRunning,'the apps section is ready while other modules still scan');
+    qaAssert(!scanResultsUsable()&&softwareAppsUsable(),'early readiness preserves the full-scan authorization contract');
+    qaAssert(STATE.appsList[STATE.selectedAppIdx].id===selected,'the inspected application survives the reordered receipt');
+    qaAssert(document.getElementById('navMetaSoftware').textContent===t('{n} 应用',{n:3}),'the sidebar publishes the actual app count immediately');
+    qaAssert(document.querySelector('.app-scan-status').textContent===t('已就绪 · 其他模块扫描中'),'the list explains that the rest of the scan is still running');
+    const idx=STATE.selectedAppIdx;toggleAppCheck(idx);toggleAppSubpathCheck(idx,0);
+    qaAssert(STATE.appsList[idx].checked&&!STATE.appsList[idx].subpaths[0].checked,'the user can choose cache and keep the bundle before the full receipt');
+    const button=document.getElementById('primaryBtnText').closest('button');
+    qaAssert(!button.disabled,'an early app choice enables preview');
+    openConfirmSheet();await qaSettle();
+    qaAssert(document.getElementById('confirmModal').classList.contains('open'),'the early app choice opens a preview');
+    qaAssert(!document.getElementById('confirmModalItemsList').textContent.includes('/Applications/'),'the preview respects the unchecked bundle');
+    closeConfirmSheet();
+    qaAssert(!__qa.actions.some(a=>a.action==='trashRealPaths'),'opening and closing the preview never removes files');
+    const slots=[...document.querySelectorAll('#moduleStage .app-icon-slot')];
+    for(let i=0;i<100&&slots.some(slot=>!slot.classList.contains('has-icon'));i++)await new Promise(r=>setTimeout(r,20));
+    qaAssert(slots.every(slot=>slot.classList.contains('has-icon')&&getComputedStyle(slot.querySelector('.app-icon-fallback')).visibility==='hidden'),'successful app images replace their vector plates');
+  `,
+};
+for(const width of [880,1380])for(const theme of ['light','dark'])for(const lang of ['zh','en'])for(const [kind,steps] of Object.entries(appsScanCases)){
+  scenarios.push({name:'apps-scan-'+kind+'-'+width+'-'+theme+'-'+lang,width,height:width===880?620:860,
+    script:'qaReset();document.documentElement.dataset.theme="'+theme+'";'+appsScanningSetup+(lang==='en'?'qaEnglishFixture();I18N.setLang("en",false);':'')+steps+(lang==='en'?'await qaEn("app scan state");':'')});
+}
 const uninstallApp = { ...fixture.appsList[0], subpaths: [
   fixture.appsList[0].subpaths[0],
   { path: '~/Library/Containers/org.example.canvas.0/Data/Library/Caches', kind: 'cache', sizeGb: 0.3, size: '0.30 GB', checked: true, collapseRoot: '~/Library/Containers/org.example.canvas.0' },
@@ -411,6 +474,70 @@ for(const theme of ['light','dark'])scenarios.push({name:'1060-'+theme+'-analyze
 add('analyze-nested-tiles', `switchModule('analyze');const tile=document.querySelector('.treemap-tile[data-idx="0"]');qaAssert(tile.querySelectorAll('.tt-preview-cell').length===3,'large directory tiles show a nested child map');qaAssert(getComputedStyle(tile.querySelector('.tt-preview')).display!=='none','nested map is visible at the normal window size');qaAssert([...document.querySelectorAll('.crumb-icon-btn')].every(b=>b.textContent.trim()||b.getAttribute('aria-label')),'compact path actions keep accessible names');`);
 add('analyze-dominant-directory', `switchModule('analyze');STATE.analyzeAllocGb=717.61;STATE.totalAnalyzedGb=717.61;STATE.analyzeFileCount=2423088;STATE.treemap2D=structuredClone(qaDominantTiles);STATE.analyzeAggregated={count:183,sizeGb:47.1,items:[]};STATE.analyzeStatus='ok';STATE.analyzeSel=0;renderModule();const tile=document.querySelector('.treemap-tile[data-idx="0"]');qaAssert(tile.querySelector('.tt-preview-label b').textContent==='资料','dominant child stays labelled inside the hierarchy');qaAssert(tile.querySelector('.tt-preview-label small').textContent.includes('GB'),'nested label carries its measured size');qaAssert(getComputedStyle(tile.querySelector('.tt-preview')).top==='46px','nested map sits below the parent header');qaAssert(getComputedStyle(document.querySelector('.treemap-tile.tt-others')).opacity==='1','folded items do not look disabled');`);
 add('analyze-permission-recovery', `switchModule('analyze');STATE.analyzeStatus='partial';STATE.analyzeRestricted=[{path:qaFixture.homePath+'/Library/Containers/com.example.a',reason:'权限不足'},{path:qaFixture.homePath+'/Library/Containers/com.example.b',reason:'权限不足'},{path:qaFixture.homePath+'/Documents/private',reason:'需要文件访问权限'}];STATE.analyzeRestrictedOpen=true;renderModule();qaAssert(document.querySelector('.permission-recovery'),'restricted paths open a recovery panel');qaAssert(document.querySelectorAll('.permission-group-row').length===2,'restricted paths are grouped by directory');document.querySelector('.permission-recovery-actions [onclick="revealCurrentApp()"]').click();qaAssert(__qa.actions.some(a=>a.action==='revealAppBundle'),'recovery panel can reveal the exact running app');const paneButton=document.querySelector('.permission-group-row .permission-group-pane');paneButton.click();qaAssert(__qa.actions.some(a=>a.action==='openPrivacySettings'&&a.pane==='fullDiskAccess'),'each path group opens its recommended permissions pane');`);
+const treemapConcentricCheck = `
+  switchModule('analyze');
+  const initial=structuredClone(STATE.treemap2D);
+  for(const items of [initial,[initial[0]]]){
+    STATE.treemap2D=items;STATE.analyzeAggregated=null;renderModule();
+    const frame=document.querySelector('.treemap-frame'),stage=frame.querySelector('.treemap-stage'),tile=stage.querySelector('.treemap-tile');tile.click();
+    qaAssert(tile.classList.contains('active-tile')&&parseFloat(tile.style.left)===0&&parseFloat(tile.style.top)===0,'the first active tile really touches the top-left map corner');
+    const frameStyle=getComputedStyle(frame),stageStyle=getComputedStyle(stage),tileStyle=getComputedStyle(tile);
+    for(const side of ['Top','Right','Bottom','Left']){
+      qaAssert(parseFloat(frameStyle['padding'+side])>=4&&parseFloat(frameStyle['border'+side+'Width'])===1,'the outer frame supplies padding and the border');
+      qaAssert(parseFloat(stageStyle['padding'+side])===0&&parseFloat(stageStyle['border'+side+'Width'])===0,'map percentages use an unpadded, borderless stage');
+    }
+    for(const corner of ['TopLeft','TopRight','BottomRight','BottomLeft'])qaAssert(parseFloat(frameStyle['border'+corner+'Radius'])===12&&parseFloat(stageStyle['border'+corner+'Radius'])===6&&stageStyle['border'+corner+'Radius']===tileStyle['border'+corner+'Radius'],'the frame, map and active tile have concentric corners');
+    const frameBox=frame.getBoundingClientRect(),stageBox=stage.getBoundingClientRect(),activeBox=tile.getBoundingClientRect();
+    const inner={left:frameBox.left+parseFloat(frameStyle.borderLeftWidth)+parseFloat(frameStyle.paddingLeft),top:frameBox.top+parseFloat(frameStyle.borderTopWidth)+parseFloat(frameStyle.paddingTop),right:frameBox.right-parseFloat(frameStyle.borderRightWidth)-parseFloat(frameStyle.paddingRight),bottom:frameBox.bottom-parseFloat(frameStyle.borderBottomWidth)-parseFloat(frameStyle.paddingBottom)};
+    qaAssert(stageBox.left>=inner.left-0.1&&stageBox.top>=inner.top-0.1&&stageBox.right<=inner.right+0.1&&stageBox.bottom<=inner.bottom+0.1,'the entire stage stays inside the padded frame');
+    qaAssert(activeBox.left>=stageBox.left-0.1&&activeBox.top>=stageBox.top-0.1&&activeBox.right<=stageBox.right+0.1&&activeBox.bottom<=stageBox.bottom+0.1,'all active tile edges stay inside the map without clipping');
+    qaAssert(tileStyle.boxShadow.includes('inset')&&tileStyle.boxShadow.includes('2px'),'the active white inset ring remains present');
+    qaAssert(!frame.contains(document.getElementById('tilePreview')),'hover details remain outside the map frame');
+    const noteBox=document.querySelector('.analysis-map-note').getBoundingClientRect();qaAssert(Math.abs(noteBox.left-stageBox.left)<1&&Math.abs(noteBox.right-stageBox.right)<1,'the external readout stays aligned with the unpadded map column');
+    __qa.motionEvidence={frame:frameBox.toJSON(),stage:stageBox.toJSON(),active:activeBox.toJSON(),padding:frameStyle.padding,radius:stageStyle.borderRadius};
+  }
+`;
+for(const [width,height] of [[1380,860],[880,620]])for(const theme of ['dark','light']){
+  add('analyze-active-tile-frame-concentric-'+width+'-'+theme,`document.documentElement.dataset.theme='${theme}';`+treemapConcentricCheck);
+  Object.assign(scenarios.at(-1),{width,height});
+}
+const restrictedAccessCheck = `
+  switchModule('analyze');STATE.analyzeStatus='partial';
+  const accessPath=qaFixture.homePath+"/Library/Services/Owner's <Workflow>.workflow";
+  const access={path:accessPath,kind:'access',reason:'受目录自身权限或所有者限制（如缺少读取/进入权限），完全磁盘访问权限也无法放行'};
+  const system={path:qaFixture.homePath+'/Library/Services/System.workflow',kind:'system',reason:'Protected by macOS'};
+  STATE.analyzeRestricted=[access];STATE.analyzeRestrictedOpen=false;renderModule();
+  document.querySelector('.facts-bar .as-link').click();
+  let recovery=document.querySelector('.permission-recovery'),details=recovery.querySelector('.permission-groups');
+  qaAssert(details.open&&details.querySelector('.permission-group-path b').textContent===displayPath(accessPath),'one click exposes a small restriction list with the exact denied path');
+  qaAssert(recovery.querySelector('.permission-recovery-head p').textContent===t('这些目录受自身读写/进入权限或所有者限制，开启完全磁盘访问权限也无法放行。可点击「在访达中显示」检查「显示简介 → 共享与权限」，或移除无用目录后重新扫描。'),'directory access restrictions explain Finder permissions rather than privacy authorization');
+  qaAssert(!recovery.textContent.includes(t('无需处理'))&&!recovery.textContent.includes(t('分层检查'))&&!recovery.querySelector('[onclick^="openPrivacySettingsForPane"]'),'access restrictions never claim system protection or suggest an unreadable drill-down');
+  const actions=recovery.querySelectorAll('.permission-group-actions button');
+  qaAssert(actions.length===2&&actions[0].textContent===t('在访达中显示')&&actions[1].textContent===t('复制路径'),'access restrictions offer both Finder and copy actions');
+  __qa.actions=[];actions[0].click();
+  qaAssert(__qa.actions.length===1&&__qa.actions[0].action==='revealInFinder'&&__qa.actions[0].path===accessPath,'Finder receives the exact path including apostrophes and markup characters');
+  const originalCopy=copyTextToClipboard;let copied='';copyTextToClipboard=text=>{copied=text;};
+  try{actions[1].click();qaAssert(copied===accessPath,'copy receives the exact denied path without changing the system clipboard');}finally{copyTextToClipboard=originalCopy;}
+  const show=items=>{STATE.analyzeRestricted=items;STATE.analyzeRestrictedOpen=true;renderModule();return document.querySelector('.permission-recovery');};
+  recovery=show([system]);
+  qaAssert(recovery.querySelector('.permission-recovery-head p').textContent===t('这些位置即使授予完全磁盘访问权限也无法读取，无需处理。')&&recovery.querySelector('.permission-group-row .row-sub').textContent===t('无需处理')&&!recovery.textContent.includes(t('分层检查')),'system-only paths need no action and cannot prescribe a drill-down');
+  recovery=show([access,{path:qaFixture.homePath+'/Documents/Private',kind:'permission',reason:'permission denied'}]);
+  qaAssert(recovery.querySelector('.permission-recovery-head p').textContent===t('完全磁盘访问权限要退出并重新打开 orbit 才生效，开关已打开也一样；之后再重新扫描。若设置列表里没有当前应用，先在访达中显示它，再用“+”添加。')&&recovery.querySelector('[onclick*="filesAndFolders"]'),'a mixed privacy denial retains the existing permission-panel guidance');
+  recovery=show([{path:qaFixture.homePath+'/Projects/Timeout',kind:'timeout',reason:'read timeout'}]);
+  qaAssert(recovery.querySelector('.permission-recovery-head p').textContent===t('这些路径未完成读取，可能达到上限、超时或发生读取错误；见各组原因。权限设置不会消除遍历上限，可进入目录分层检查。')&&recovery.querySelector('.permission-group-row .row-sub').textContent===t('分层检查'),'other read failures retain their existing guidance');
+  recovery=show(Array.from({length:6},(_,i)=>({...access,path:'/Volumes/Fixture-'+i+'/Denied'})));
+  qaAssert(!recovery.querySelector('.permission-groups').open,'more than five groups remain folded to bound the recovery panel');
+  recovery=show([access,system]);
+  qaAssert(recovery.querySelector('.permission-recovery-head p').textContent===t('部分目录受自身权限或所有者限制（可在访达中核对），其余受 macOS 系统保护，完全磁盘访问权限均无法放行；见各组原因。'),'mixed access and system restrictions explain both causes');
+  const rows=recovery.querySelectorAll('.permission-group-row'),buttons=rows[0].querySelector('.permission-group-actions'),rowBox=rows[0].getBoundingClientRect(),buttonBox=buttons.getBoundingClientRect();
+  qaAssert(rows.length===2&&buttons&&rows[1].querySelector('.row-sub').textContent===t('无需处理')&&!rows[0].textContent.includes(t('无需处理'))&&!recovery.textContent.includes(t('分层检查')),'access and system paths stay separate with accurate row actions');
+  qaAssert(buttonBox.left>=rowBox.left&&buttonBox.right<=rowBox.right+1&&getComputedStyle(buttons).flexWrap==='nowrap','both access actions fit the narrow panel without wrapping or overflow');
+  if(I18N.lang==='en')qaAssert(qaLeaks().length===0,'restriction guidance and actions are fully translated: '+qaLeaks().join(' | '));
+`;
+for(const [width,height] of [[1380,860],[880,620]])for(const theme of ['dark','light'])for(const lang of ['zh','en']){
+  add('analyze-restricted-access-and-system-'+width+'-'+theme+'-'+lang,`document.documentElement.dataset.theme='${theme}';${lang==='en'?"qaEnglishFixture();I18N.setLang('en',false);":''}`+restrictedAccessCheck);
+  Object.assign(scenarios.at(-1),{width,height});
+}
 add('analyze-coverage', `switchModule('analyze');STATE.analyzeVolume={totalGb:512,usedGb:384,freeGb:128};renderModule();qaAssert(document.querySelector('.facts-bar').textContent.includes('范围外约 364.00 GB'),'unscanned volume space is disclosed as an estimate');qaAssert(document.getElementById('heroStatSub').textContent.includes('卷容量 512.0 GB'),'volume capacity remains separate from scan scope');`);
 for(const [width,height] of [[1380,860],[1060,760],[880,620]]){
   add('analyze-fits-viewport-'+width,`
@@ -539,7 +666,7 @@ add('status-live-graphs-and-controls', statusTrendScript+`
   qaAssert(!document.querySelector('#statusCardNet .status-trend-lines svg')&&!document.querySelector('#statusCardThermal .status-trend-lines svg'),'missing sensors do not keep stale histories');
   qaAssert(STATE.hw.netRxSeries.length===0&&STATE.hw.tempSeries.length===0,'sensor absence resets the corresponding chart history');
 `);
-// 状态监控：指标卡是主体，进程只列占用最高的 5 项；完整表格在右侧抽屉里。
+// 状态监控：进程按可用高度展示，保底 5 项；完整表格在右侧抽屉里。
 const statusProcsSetup = `
     const data=structuredClone(qaTelemetry);
     data.processes=Array.from({length:30},(_,i)=>({pid:9000+i,name:'Worker '+i,cpu:40-i,memory_mb:i===7?4096:900-i*20,path:'/Applications/Worker '+i+'.app',power:null}));
@@ -552,7 +679,7 @@ for (const [width, height] of [[1440, 870], [1280, 720], [1060, 800], [880, 720]
     pushSamples();
     ${lang === 'en' ? `await qaEn('top processes');` : 'await qaSettle();'}
     const body=document.querySelector('.workspace-body');
-    qaAssert(topRows().length===5,'the compact list shows five rows, got '+topRows().length);
+    qaAssert(topRows().length>=5&&topRows().length===topProcLimit(),'the compact list follows available height with at least five rows, got '+topRows().length);
     qaAssert(document.querySelectorAll('.telemetry-card').length===9&&document.querySelectorAll('.telemetry-grid > .telemetry-card').length===9,'every metric card stays');
     ${width > 1160 ? `qaAssert(getComputedStyle(document.querySelector('.telemetry-grid')).gridTemplateColumns.split(' ').length===3,'wide windows keep three card columns');` : ''}
     qaAssert(!document.querySelector('.proc-table')||!document.querySelector('.proc-table').offsetParent,'the full table is not on the page');
@@ -572,6 +699,36 @@ for (const [width, height] of [[1440, 870], [1280, 720], [1060, 800], [880, 720]
     body.scrollTop=body.scrollHeight;await qaSettle();
     qaAssert(topRows()[4].getBoundingClientRect().bottom<=body.getBoundingClientRect().bottom+1&&topRows()[4].getBoundingClientRect().height>=31,'all five rows are reachable by scrolling, not squeezed');
     body.scrollTop=0;
+  ` });
+}
+for (const theme of ['dark', 'light']) {
+  scenarios.push({ name: `status-top-procs-tall-1440x1100-${theme}`, width: 1440, height: 1100, script: `qaReset();window.isNativeMacApp=false;document.documentElement.dataset.theme='${theme}';${statusProcsSetup}
+    onNativeRealTelemetry(data);switchModule('status');
+    qaAssert(topRows().length>5,'the first render already uses the tall viewport');
+    await qaSettle();
+    const body=document.querySelector('.workspace-body'),panel=document.querySelector('.top-procs');
+    const bottomGap=()=>body.getBoundingClientRect().bottom-parseFloat(getComputedStyle(body).paddingBottom)-panel.getBoundingClientRect().bottom;
+    qaAssert(Math.abs(bottomGap())<=2,'the process panel fills the bottom padding, gap '+bottomGap());
+    qaAssert(topRows().length===topProcLimit()&&topRows().length<=20,'the tall list uses a bounded measured capacity');
+    qaAssert(topRows().every(r=>r.getBoundingClientRect().height>=31&&r.getBoundingClientRect().height<=36&&r.scrollWidth<=r.clientWidth+1),'tall rows keep their compact height without horizontal overflow');
+    qaAssert(topRows().at(-1).getBoundingClientRect().bottom<=panel.getBoundingClientRect().bottom,'all tall rows stay inside the panel');
+    sortProcessesBy('memory_mb');qaAssert(topRows().length===topProcLimit()&&topRows()[0].dataset.pid==='9007','sorting preserves the dynamic row capacity');
+    sortProcessesBy('cpu');
+    const first=topRows()[0],sample=structuredClone(data);sample.processes[0].cpu=41;onNativeRealTelemetry(sample);
+    qaAssert(document.querySelector('.top-procs')===panel&&topRows()[0]===first&&first.querySelector('.tp-cpu').textContent==='41.0%','live telemetry patches tall rows without rebuilding them');
+    const power=document.querySelector('#statusCardPower button'),card=document.getElementById('statusCardCpu');power.focus();
+    window.webkit.messageHandlers.moleNative.postMessage({action:'qaSetViewport',width:880,height:720});await wait(300);
+    qaAssert(innerWidth===880&&innerHeight===720,'the isolated WebKit window really shrinks');
+    qaAssert(topRows().length===5,'shrinking removes excess rows, got '+topRows().length);
+    qaAssert(document.querySelector('.top-procs')===panel&&document.getElementById('statusCardCpu')===card&&document.activeElement===power,'resizing preserves the panel, telemetry card and focused action');
+    body.scrollTop=body.scrollHeight;await qaSettle();
+    const fifth=topRows()[4].getBoundingClientRect(),viewport=body.getBoundingClientRect();
+    qaAssert(fifth.top>=viewport.top&&fifth.bottom<=viewport.bottom+1&&fifth.height>=31&&fifth.height<=36,'scrolling fully reveals the fifth compact row');
+    const limit=topProcLimit();body.scrollTop=0;qaAssert(topProcLimit()===limit,'scrolling never expands the short list');
+    window.webkit.messageHandlers.moleNative.postMessage({action:'qaSetViewport',width:1440,height:1100});await wait(300);body.scrollTop=0;await qaSettle();
+    qaAssert(innerWidth===1440&&innerHeight===1100&&topRows().length>5,'growing restores the additional rows');
+    qaAssert(document.querySelector('.top-procs')===panel&&document.getElementById('statusCardCpu')===card&&document.activeElement===power,'growing also preserves cards and focus');
+    qaAssert(Math.abs(bottomGap())<=2,'the restored tall panel still fills the viewport');
   ` });
 }
 for (const [width, height] of [[1440, 870], [880, 720]]) for (const theme of ['dark', 'light']) for (const lang of ['zh', 'en']) {
@@ -2915,6 +3072,24 @@ for (const lang of ['zh', 'en']) for (const theme of ['dark', 'light']) for (con
   if ((kind === 'list' || kind === 'receipt') && theme === 'light') { add((lang === 'en' ? 'en-' : '') + 'slim-' + kind + '-narrow', slimPrep(theme, lang) + body(lang)); const s = scenarios[scenarios.length - 1]; s.width = 880; s.height = 620; }
 }
 // Icon contact sheet: every module glyph on its real plates (sidebar gradient, palette/hero wash) at 28 and 56px.
+for(const theme of ['light','dark'])for(const lang of ['zh','en']){
+  add('slim-icons-404-'+theme+'-'+lang,slimPrep(theme,lang)+`
+    const missing='orbit-icon://localhost/0000000000000000.png';SLIM.scan.apps[0].icon=missing;renderModule();
+    for(let i=0;i<100&&document.querySelector('img[src="'+missing+'"]');i++)await new Promise(r=>setTimeout(r,20));
+    const slot=document.querySelector('[data-slim-app] .app-icon-slot');
+    qaAssert(failedAppIcons.has(missing)&&!slot.querySelector('img'),'slim rows remove a missing real icon');
+    qaAssert(slot.clientWidth===38&&slot.clientHeight===38&&getComputedStyle(slot.querySelector('.app-icon-fallback')).visibility==='visible','slim rows keep a fixed vector fallback');
+  `+(lang==='en'?'await qaEn("slim icon fallback");':''));
+  add('status-icons-404-'+theme+'-'+lang,`
+    document.documentElement.dataset.theme='${theme}';
+    const missing='orbit-icon://localhost/0000000000000000.png',process=STATE.processes[0];
+    Object.assign(STATE.appsList[0],{runningPid:process.pid,runningPath:process.path,icon:missing});switchModule('status');
+    for(let i=0;i<100&&document.querySelector('img[src="'+missing+'"]');i++)await new Promise(r=>setTimeout(r,20));
+    const slot=document.querySelector('[data-pid="'+process.pid+'"] .proc-icon-slot');
+    qaAssert(failedAppIcons.has(missing)&&!slot.querySelector('img'),'process rows remove a missing real icon');
+    qaAssert(slot.clientWidth===18&&slot.clientHeight===18&&getComputedStyle(slot.querySelector('.tp-icon-fallback')).visibility==='visible','process rows keep their CPU vector fallback');
+  `+(lang==='en'?'await qaEn("process icon fallback");':''));
+}
 function iconSheet(theme) {
   document.documentElement.dataset.theme = theme;
   const kinds = ['clean', 'ai_moon', 'software', 'optimize', 'analyze', 'status', 'purge', 'history', 'file'];

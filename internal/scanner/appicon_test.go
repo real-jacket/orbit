@@ -3,6 +3,7 @@ package scanner
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testPNG builds a valid PNG of the given size so the ICNS fixtures hold real
@@ -198,6 +200,7 @@ func TestExtractAppIconReadsTheBundlesOwnArtwork(t *testing.T) {
 // TestIconHandlerServesOnlyExtractedIcons: the scheme serves the PNG behind an
 // issued URL and nothing else, so the page cannot read arbitrary files.
 func TestIconHandlerServesOnlyExtractedIcons(t *testing.T) {
+	t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
 	app := t.TempDir()
 	resources := filepath.Join(app, "Contents", "Resources")
 	if err := os.MkdirAll(resources, 0o755); err != nil {
@@ -223,6 +226,129 @@ func TestIconHandlerServesOnlyExtractedIcons(t *testing.T) {
 			t.Errorf("%s: want 404, got %d", bad, rec.Code)
 		}
 	}
+}
+
+func TestIconHandlerReusesDiskCacheAfterRestart(t *testing.T) {
+	t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
+	app := t.TempDir()
+	resources := filepath.Join(app, "Contents", "Resources")
+	if err := os.MkdirAll(resources, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := testPNG(t, 20)
+	if err := os.WriteFile(filepath.Join(resources, "icon.icns"), testICNS([2]any{"ic08", data}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	url := appIconURL(app)
+	appIconMu.Lock()
+	appIconPNGs = map[string][]byte{}
+	appIconMu.Unlock()
+	rec := httptest.NewRecorder()
+	IconHandler().ServeHTTP(rec, httptest.NewRequest("GET", url, nil))
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" || !bytes.Equal(rec.Body.Bytes(), data) {
+		t.Fatalf("disk cache: status=%d, bytes=%d", rec.Code, rec.Body.Len())
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(url, IconScheme+"://localhost/"), ".png")
+	appIconMu.Lock()
+	cached := appIconPNGs[id]
+	appIconMu.Unlock()
+	if !bytes.Equal(cached, data) {
+		t.Fatal("disk hit did not refill memory")
+	}
+}
+
+func TestIconDiskCacheRejectsUnsafeFiles(t *testing.T) {
+	const id = "abcdef0123456789"
+	data := testPNG(t, 20)
+	for _, kind := range []string{"symlink", "directory", "oversize", "dirty", "cache-symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
+			dir := filepath.Join(StateDir(), "icon-cache")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, id+".png")
+			var err error
+			switch kind {
+			case "symlink":
+				target := filepath.Join(t.TempDir(), "real.png")
+				if err = os.WriteFile(target, data, 0o600); err == nil {
+					err = os.Symlink(target, path)
+				}
+			case "directory":
+				err = os.Mkdir(path, 0o700)
+			case "oversize":
+				err = os.WriteFile(path, append(data, make([]byte, appIconDiskMaxBytes)...), 0o600)
+			case "dirty":
+				err = os.WriteFile(path, []byte("not a PNG"), 0o600)
+			case "cache-symlink":
+				target := t.TempDir()
+				if err = os.WriteFile(filepath.Join(target, id+".png"), data, 0o600); err == nil {
+					if err = os.Remove(dir); err == nil {
+						err = os.Symlink(target, dir)
+					}
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			IconHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/"+id+".png", nil))
+			if rec.Code != 404 {
+				t.Fatalf("unsafe cache: status=%d", rec.Code)
+			}
+		})
+	}
+	for _, bad := range []string{"", "ABCDEF0123456789", "abcdef012345678", "abcdef01234567890", "abcdef012345678g", "../../etc/passwd", "/etc/passwd"} {
+		if isValidIconID(bad) || loadAppIconDisk(bad) != nil {
+			t.Errorf("accepted invalid icon ID %q", bad)
+		}
+	}
+}
+
+func TestIconDiskCacheBoundsAndWriteErrors(t *testing.T) {
+	t.Setenv("MOLE_STUDIO_STATE_DIR", t.TempDir())
+	dir := filepath.Join(StateDir(), "icon-cache")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := testPNG(t, 16)
+	for i := range appIconDiskMaxFiles {
+		path := filepath.Join(dir, fmt.Sprintf("%016x.png", i))
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(int64(i), 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveAppIconDisk("ffffffffffffffff", data)
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != appIconDiskMaxFiles {
+		t.Fatalf("bounded cache: count=%d, err=%v", len(files), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "0000000000000000.png")); !os.IsNotExist(err) {
+		t.Fatal("oldest icon was not evicted")
+	}
+	for _, invalid := range []struct {
+		id   string
+		data []byte
+	}{
+		{"../../bad", data}, {"1111111111111111", []byte("dirty")}, {"2222222222222222", append(data, make([]byte, appIconDiskMaxBytes)...)},
+	} {
+		saveAppIconDisk(invalid.id, invalid.data)
+	}
+	files, _ = os.ReadDir(dir)
+	if len(files) != appIconDiskMaxFiles {
+		t.Fatal("invalid writes changed the cache")
+	}
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MOLE_STUDIO_STATE_DIR", blocked)
+	saveAppIconDisk("ffffffffffffffff", data) // Disk failures must be harmless.
 }
 
 // TestExtractAppIconFallsBackToAnyICNS covers bundles whose plist names an icon
