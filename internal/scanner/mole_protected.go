@@ -135,6 +135,7 @@ com.apple.inputsource*
 com.apple.installer*
 com.apple.keychain*
 com.apple.loginitems*
+com.apple.mediaanalysisd
 com.apple.metadata*
 com.apple.mobilesoftwareupdate*
 com.apple.pressandhold*
@@ -145,8 +146,10 @@ com.apple.sfl*
 com.apple.sharedfilelist*
 com.apple.softwareupdate*
 com.apple.systempreferences*
+com.apple.systemsettings*
 com.apple.textinput*
 com.apple.trustd*
+*com.apple.visualintelligence*
 com.apple.wifi*
 com.asana.nativeapp
 com.authy.*

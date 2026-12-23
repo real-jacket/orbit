@@ -71,6 +71,17 @@ func appIDEntry(name, id string) bool {
 	return name == id || strings.HasPrefix(name, id+".") || strings.HasPrefix(name, id+"-")
 }
 
+// appIDDataEntry avoids matching a distinct hyphenated sibling product such as
+// com.foo.app-pro under data roots while still matching exact id, dotted sub-ids
+// / release channels (com.qoder.app.stable), and explicit -updater cache folders.
+// Ported from tw93/Mole V1.78.0 lib/core/app_protection.sh
+func appIDDataEntry(name, id string, allowUpdater bool) bool {
+	if name == id || strings.HasPrefix(name, id+".") {
+		return true
+	}
+	return allowUpdater && name == id+"-updater"
+}
+
 func appTeamEntry(name, id string) bool {
 	if name == id || strings.HasPrefix(name, id+".") {
 		return true
@@ -86,9 +97,10 @@ func (s *Scanner) extraAppCacheCandidates(name, bundleID string) []string {
 	}
 	if appResidualID(bundleID) && strings.EqualFold(name, bundleID) {
 		id := strings.ToLower(bundleID)
-		for _, parent := range []string{"Caches", "HTTPStorages", "WebKit", "Saved Application State", "Logs", "Logs/DiagnosticReports", "Application Support/CrashReporter",
+		add("Caches", func(entry string) bool { return appIDDataEntry(entry, id, true) })
+		for _, parent := range []string{"HTTPStorages", "WebKit", "Saved Application State", "Logs", "Logs/DiagnosticReports", "Application Support/CrashReporter",
 			"Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"} {
-			add(parent, func(entry string) bool { return appIDEntry(entry, id) })
+			add(parent, func(entry string) bool { return appIDDataEntry(entry, id, false) })
 		}
 		for _, container := range s.matchingAppPaths(filepath.Join(s.home, "Library/Containers"), true, func(entry string) bool { return entry == id || strings.HasPrefix(entry, id+".") }) {
 			paths = append(paths, filepath.Join(container, "Data/Library/Caches"))
@@ -115,7 +127,10 @@ func (s *Scanner) extraAppConfigCandidates(name, bundleID string) []string {
 	}
 	if appResidualID(bundleID) && strings.EqualFold(name, bundleID) {
 		id := strings.ToLower(bundleID)
-		for _, parent := range []string{"Application Support", "Containers", "Preferences", "Preferences/ByHost", "SyncedPreferences", "Cookies", "Application Support/FileProvider"} {
+		for _, parent := range []string{"Application Support", "Containers", "Cookies", "Application Support/FileProvider"} {
+			add(parent, false, func(entry string) bool { return appIDDataEntry(entry, id, false) })
+		}
+		for _, parent := range []string{"Preferences", "Preferences/ByHost", "SyncedPreferences"} {
 			add(parent, false, func(entry string) bool { return appIDEntry(entry, id) })
 		}
 		for _, parent := range []string{"Application Scripts", "Group Containers"} {

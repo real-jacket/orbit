@@ -1,6 +1,6 @@
 # Mole CLI 能力对照
 
-核对日期：2026-11-22。最新核对：[tw93/Mole V1.74.0](https://github.com/tw93/Mole/tree/V1.74.0)（`5ac537f1`）；原始规则基准为 V1.70.0（`7ec1af8`）。标记保留每条规则实际移植的版本，未变的规则不统一改号。
+核对日期：2026-12-23。最新核对：[tw93/Mole V1.77.0](https://github.com/tw93/Mole/tree/V1.77.0) 及 `V1.78.0` 预发布提交（`27691b46`）；原始规则基准为 V1.70.0（`7ec1af8`）。标记保留每条规则实际移植的版本，未变的规则不统一改号。
 
 ## 做法：移植规则，不调用 `mo`
 
@@ -35,7 +35,21 @@ make mole-sync MOLE_TAG=V1.74.0
 单独提示），再列出上游改动过、但还没有任何标记引用的规则文件。照着报告改完规则后，把对应标记的版本号改成新版本。
 脚本只读 Mole 仓库，不改 orbit 的任何文件。
 
-### 本次 V1.74 核对
+### 本次 V1.75–V1.78-prep 同步
+
+核对 [V1.75.0](https://github.com/tw93/Mole/releases/tag/V1.75.0)、[V1.76.0](https://github.com/tw93/Mole/releases/tag/V1.76.0)、[V1.77.0](https://github.com/tw93/Mole/releases/tag/V1.77.0) 与 `origin/main`（`V1.78.0` 预发布提交 `27691b46`），同步核心安全保护、运行守卫、缓存覆盖、构建清理、卸载边界与系统加速修复：
+
+| 项目 | orbit 的处理 |
+| --- | --- |
+| 视觉识别与系统保护 | 从默认清理移除 `Library/Suggestions/*` 与 `com.apple.mediaanalysisd`，并在硬保护中加入 `com.apple.mediaanalysisd`、`*com.apple.visualintelligence*`、`SiriEntityCache`、`Library/Suggestions` 与系统设置共享文件列表。 |
+| 凭据、补全、HSTS 与缓存套接字保护 | 移除 `.wget-hsts`；`.kube/cache` 收窄为 `discovery` / `http`；`.sonar` 收窄为 `.sonar/cache`；`.oh-my-zsh/cache` 保留 `completions/`；`~/Library/Caches/Homebrew` 收窄为 `Homebrew/downloads` 并保护 `api/`；硬保护 `cua-driver`、`docker-secrets-engine`、`org.zellij-contributors.zellij`、`Coursier`、`pdm/{packages,plugins}`、`mbx`、`Dew/Accounts`、`ms-playwright-go`、`.grok/sessions`；`~/Library/Caches` 新增浅层（depth <= 2）UNIX domain socket 探测与 `CARGO_HOME`/`RUSTUP_HOME` 重定向保护。 |
+| 共享白名单互操作与通配符 | 识别 Mole format 2 的 `DS_STORE` sentinel（避免误告警和误删）；新增默认白名单 `~/Library/Caches/tlrc` 与安全白名单 `pdm/{packages*,plugins*}`；默认 `ms-playwright*` 窄化为 `ms-playwright`（`ms-playwright-go` 与 `ms-playwright-mcp` 由硬保护接管）；白名单通配符升级为按段匹配（支持 `**`、反斜杠转义、父/子路径保护与字符类精确大小写）；写盘改为解析软链终点并保留权限的原子替换。 |
+| 运行守卫与缓存覆盖扩展 | `SingletonLock` 升级为 Application Support 1–3 层嵌套检查，无锁时回退 `--user-data-dir=` 全命令行匹配，并补 `~/Library/Caches` 非反向域名目录镜像检查（含 `BraveSoftware`）；为 TypeScript、Rustup、Corepack、mise、Dew 补齐进程守卫；新增 Obsidian、Figma `DesktopProfile/*` 与 `com.figma.agent`、Notion `Partitions/*`、Playwright MCP 空闲 profile 缓存叶子、Cursor 内嵌 `cursor-agent` 旧版本与 6 类缺失 Electron 缓存；Chromium Service Worker 按 `index.txt` 排除受保护常用站点域名。 |
+| 构建清理（`purge`）加固 | 新增用户 `~/Library/LaunchAgents/*.plist` 指纹快照保护其直接引用和项目运行时构建产物；裸 `CACHEDIR.TAG` 不再单独证明任意目录为构建产物（须含 Cargo / SwiftPM 声明）；保护顶层含源码工程清单（`go.mod`/`Cargo.toml` 等）的同名目录；排除家目录同步盘与指向云盘的软链；`node_modules` 忽略 `.vitest-cache`；`.DS_Store` 不再刷新旧产物的活跃修改时间。 |
+| 应用卸载与瘦身 | 收紧数据目录前缀匹配（防止 `com.foo.app` 误伤 `com.foo.app-pro`）并过滤其他已安装应用的精确 bundle ID；去重指向同目录真实应用的符号链接；为浏览器资料/WebKit/HTTPStorages/Cookies、虚拟机、游戏与共享容器增加高危个人数据 holdback（不默认勾选）；卸载客户端时保护整个 `Application Support/Steam`；补齐 `com.bitdefender.vpn` 官方卸载器规则与瘦身 `hasForeignFile` 后置；卸载回执只读提示 `/Library/SystemExtensions` 残留；`bundle_resolver` 支持 `licensingV[0-9]+.helper` 并在应用目录不可读时 fail-closed。 |
+| 系统加速（`optimize`） | `plutil -lint` 严格限定 exit status 1 才判损坏（非 1 退出或执行异常 fail-closed，不误报健康）；批次校验失败改用二分拆分；`brokenSharedLists` 修复 `ApplicationRecentDocuments` 子串过滤并区分受保护损坏项（不删除且不误报健康）。 |
+
+### V1.74 核对
 
 核对 [V1.73](https://github.com/tw93/Mole/releases/tag/V1.73.0) 与
 [V1.74](https://github.com/tw93/Mole/releases/tag/V1.74.0) 的发布说明，并比较 V1.72 到 V1.74 的规则源码。

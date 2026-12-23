@@ -21,7 +21,8 @@ var versionSuffixPattern = regexp.MustCompile(`^(.+)\s+(Nightly|Beta|Alpha|Dev|C
 // treats them as sharing, so their data stays protected, until that is needed.
 func bundlesShareRemnants(selectedID, otherID, selectedPath, otherPath string) bool {
 	a, b := strings.ToLower(selectedID), strings.ToLower(otherID)
-	if a != "" && b != "" && (a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")) {
+	if a != "" && b != "" && (a == b || strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".") ||
+		strings.HasPrefix(a, b+"-") || strings.HasPrefix(b, a+"-")) {
 		return true
 	}
 	stem := func(path string) string {
@@ -479,6 +480,10 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				continue
 			}
 			fullPath := filepath.Join(dir, item)
+			// Ported from tw93/Mole V1.77.0 bin/uninstall.sh uninstall_symlink_target_is_listed
+			if entry.Type()&os.ModeSymlink != 0 && symlinkTargetListedIn(fullPath, appDirs) {
+				continue
+			}
 			if _, protected := s.scanProtection(fullPath); protected {
 				continue
 			}
@@ -517,6 +522,10 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			if needsAdmin && subpaths[0]["tier"] == nil {
 				subpaths[0]["tier"], subpaths[0]["reason"], subpaths[0]["checked"] = "protected", appNeedsAdminReason, false
 			}
+			officialVendor := officialUninstallerVendor(bundleID, name, fullPath)
+			if officialVendor != "" && subpaths[0]["tier"] == nil {
+				subpaths[0]["tier"], subpaths[0]["reason"], subpaths[0]["checked"] = "protected", officialVendor+" 的应用需要使用厂商官方的卸载程序，不处理", false
+			}
 			if size.partial && appBytes == 0 {
 				subpaths[0]["size"], subpaths[0]["sizeGb"] = "未读取", nil
 			}
@@ -550,7 +559,20 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			if appDataComponent(bundleID) {
 				cacheRoots = append(cacheRoots, filepath.Join(s.home, "Library/Containers", bundleID, "Data/Library/Caches"))
 			}
-			cacheCandidates = uniqueAppPaths(cacheCandidates)
+			cacheCandidates = filterOtherAppOwnedPaths(uniqueAppPaths(cacheCandidates), bundleID, meta.ids, metadata.ids)
+			configCandidates = filterOtherAppOwnedPaths(uniqueAppPaths(configCandidates), bundleID, meta.ids, metadata.ids)
+			// Move high-risk browser WebKit/HTTPStorages/Cookies holdbacks out of
+			// automatic cache selection so standard and cache_only modes never preselect them,
+			// while keeping verified regenerable browser cache leaves (Code Cache, GPUCache, etc.).
+			var safeCacheCandidates []string
+			for _, p := range cacheCandidates {
+				if isBrowserStorageHoldback(p, s.home) {
+					configCandidates = append(configCandidates, p)
+					continue
+				}
+				safeCacheCandidates = append(safeCacheCandidates, p)
+			}
+			cacheCandidates = safeCacheCandidates
 			configCandidates = uniqueAppPaths(configCandidates)
 			// Report the measured cache and configuration sizes separately
 			// instead of splitting the leftover total with a made-up 80/20
@@ -574,6 +596,7 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				}
 			}
 			configBytes := s.appendExistingFor(self, uniqueAppPaths(configPaths), "config", false, &subpaths)
+			steamSupportRoot := filepath.Join(s.home, "Library/Application Support/Steam")
 			for _, subpath := range subpaths {
 				path := s.expand(subpath["path"].(string))
 				for root := range collapseRoots {
@@ -586,6 +609,19 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 					group := strings.SplitN(path[len(groupRoot)+1:], "/", 2)[0]
 					if reason := metadata.groupReason(group, *self, nil); reason != "" {
 						subpath["tier"], subpath["checked"], subpath["reason"] = "protected", false, reason
+					}
+				}
+				// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh: protect Steam
+				// library and userdata saves during client uninstall.
+				if subpath["kind"] == "config" && withinPath(path, steamSupportRoot) && subpath["tier"] != "protected" {
+					subpath["tier"], subpath["checked"], subpath["reason"] = "protected", false, "Steam 游戏库与用户存档保持原状，避免卸载客户端时误删已下载游戏与存档"
+				}
+				// Ported from tw93/Mole V1.77.0 lib/uninstall/review.sh _uninstall_data_preselect_holdback
+				if subpath["kind"] == "config" && subpath["tier"] != "protected" && uninstallPreselectHoldback(path, s.home) {
+					subpath["holdback"] = true
+					subpath["checked"] = false
+					if subpath["reason"] == nil || subpath["reason"] == "" {
+						subpath["reason"] = "高危个人数据（浏览器配置、虚拟机、游戏或共享容器），默认不自动勾选，请手动确认"
 					}
 				}
 			}
@@ -608,6 +644,14 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			}
 			launchPaths = uniqueAppPaths(launchPaths)
 			s.appendExisting(launchPaths, "launch", true, &subpaths)
+			if officialVendor != "" {
+				vendorReason := officialVendor + " 的应用需要使用厂商官方的卸载程序，不处理"
+				for _, sub := range subpaths {
+					if sub["tier"] != "protected" {
+						sub["tier"], sub["reason"], sub["checked"] = "protected", vendorReason, false
+					}
+				}
+			}
 			impact := "仅把勾选的应用、缓存或配置路径移入废纸篓；受保护的路径保留。"
 			if len(launchPaths) > 0 {
 				impact += "勾选的启动项移入废纸篓前，会先停止它在当前用户下的后台服务；系统级启动项需要管理员权限，只列出不处理。"
@@ -617,7 +661,7 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 			configGB := plainGB(configBytes)
 			leftoverGB := cacheGB + configGB
 
-			results = append(results, map[string]any{
+			row := map[string]any{
 				"id":       fullPath,
 				"name":     name,
 				"category": "Mac 应用",
@@ -641,7 +685,12 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 				"keepPersonal": true,
 				"impact":       impact,
 				"subpaths":     subpaths,
-			})
+			}
+			if officialVendor != "" {
+				row["tier"] = "protected"
+				row["reason"] = officialVendor + " 的应用需要使用厂商官方的卸载程序，不处理"
+			}
+			results = append(results, row)
 			if running && mainProc.pid > 0 {
 				results[len(results)-1]["runningPid"], results[len(results)-1]["runningPath"] = mainProc.pid, mainProc.path
 			}
@@ -666,6 +715,173 @@ func (s *Scanner) scanInstalledApps(appDirs ...string) []map[string]any {
 		return left > right
 	})
 	return results
+}
+
+// symlinkTargetListedIn reports whether symlinkPath resolves to a .app directly
+// inside any of the scanned appDirs, preventing duplicate listing and false
+// shared-remnant locks on the real application.
+// Ported from tw93/Mole V1.77.0 bin/uninstall.sh uninstall_symlink_target_is_listed
+func symlinkTargetListedIn(symlinkPath string, appDirs []string) bool {
+	resolved, err := filepath.EvalSymlinks(symlinkPath)
+	if err != nil || resolved == "" || !isAppBundle(resolved) {
+		return false
+	}
+	parent := filepath.Dir(resolved)
+	for _, dir := range appDirs {
+		if strings.EqualFold(filepath.Clean(dir), filepath.Clean(parent)) {
+			return true
+		}
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil && strings.EqualFold(filepath.Clean(resolvedDir), filepath.Clean(parent)) {
+			return true
+		}
+	}
+	return false
+}
+
+// filterOtherAppOwnedPaths drops residual candidates belonging to another
+// installed application's bundle ID, including nested Containers/<otherID>/...
+// caches and Preferences[/ByHost]/<otherID>.*.plist entries.
+func filterOtherAppOwnedPaths(paths []string, selfBundleID string, selfIDs []string, allInstalledIDs map[string]map[string]bool) []string {
+	if len(allInstalledIDs) == 0 {
+		return paths
+	}
+	own := map[string]bool{}
+	if selfBundleID != "" {
+		own[strings.ToLower(selfBundleID)] = true
+	}
+	for _, id := range selfIDs {
+		own[strings.ToLower(id)] = true
+	}
+	otherIDs := make([]string, 0, len(allInstalledIDs))
+	for id, owners := range allInstalledIDs {
+		if !own[id] && len(owners) > 0 {
+			otherIDs = append(otherIDs, id)
+		}
+	}
+	stripExt := func(name string) string {
+		lower := strings.ToLower(name)
+		for _, ext := range []string{".plist", ".savedstate", ".binarycookies", ".sfl4", ".sfl3", ".sfl2", ".sfl"} {
+			if strings.HasSuffix(lower, ext) {
+				return strings.TrimSuffix(lower, ext)
+			}
+		}
+		return lower
+	}
+	ownedByOther := func(p string) bool {
+		slashLower := strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+		if idx := strings.Index(slashLower, "/library/containers/"); idx >= 0 {
+			rest := slashLower[idx+len("/library/containers/"):]
+			containerID := strings.SplitN(rest, "/", 2)[0]
+			if !own[containerID] && len(allInstalledIDs[containerID]) > 0 {
+				return true
+			}
+		}
+		key := stripExt(filepath.Base(p))
+		if !own[key] && len(allInstalledIDs[key]) > 0 {
+			return true
+		}
+		if strings.Contains(slashLower, "/library/preferences/") || strings.Contains(slashLower, "/library/syncedpreferences/") {
+			for _, otherID := range otherIDs {
+				if key == otherID || strings.HasPrefix(key, otherID+".") || strings.HasPrefix(key, otherID+"-") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if ownedByOther(p) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Ported from tw93/Mole V1.77.0 lib/uninstall/review.sh _uninstall_data_preselect_holdback
+var (
+	holdbackBrowserIDs = []string{
+		"net.imput.helium", "company.thebrowser.browser", "company.thebrowser.dia",
+		"com.duckduckgo.macos.browser", "com.ardia.browser", "com.sigmaos.sigmaos.macos",
+		"com.apple.safaritechnologypreview", "com.kagi.kagimacos",
+	}
+	holdbackSupportPrefixes = []string{
+		"google/chrome", "bravesoftware", "microsoft edge", "com.operasoftware.opera",
+	}
+	holdbackSupportExact = []string{
+		"chromium", "vivaldi", "arc", "dia", "firefox", "zen", "orion",
+		"crossover", "virtualbuddy", "openemu", "dolphin", "pcsx2", "retroarch",
+		"prismlauncher", "minecraft", "citra", "cemu", "ryujinx", "ppsspp",
+		"rpcs3", "multimc", "atlauncher",
+	}
+)
+
+// isBrowserStorageHoldback reports whether a cache candidate is a browser's
+// WebKit, HTTPStorages, or Cookies store that must be treated as unchecked
+// personal configuration rather than auto-selected cache.
+func isBrowserStorageHoldback(path, home string) bool {
+	if home == "" || !withinPath(path, home) || len(path) <= len(home)+1 {
+		return false
+	}
+	rel := strings.ToLower(filepath.ToSlash(path[len(home)+1:]))
+	for _, id := range holdbackBrowserIDs {
+		for _, root := range []string{
+			"library/webkit/" + id,
+			"library/httpstorages/" + id,
+			"library/cookies/" + id + ".binarycookies",
+		} {
+			if relWithin(rel, root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// uninstallPreselectHoldback reports whether path holds high-risk personal data
+// (browser profiles/WebKit/HTTPStorages/Cookies, VMs, games/emulators, Group
+// Containers, or LM Studio ~/.cache/lm-studio) that must stay unchecked until
+// the user explicitly opts in.
+func uninstallPreselectHoldback(path, home string) bool {
+	if home == "" || !withinPath(path, home) || len(path) <= len(home)+1 {
+		return false
+	}
+	rel := strings.ToLower(filepath.ToSlash(path[len(home)+1:]))
+	if relWithin(rel, "library/group containers") ||
+		relWithin(rel, "library/containers/com.isaacmarovitz.whisky") ||
+		relWithin(rel, "library/containers/com.utmapp.utm") ||
+		relWithin(rel, ".cache/lm-studio") {
+		return true
+	}
+	for _, id := range holdbackBrowserIDs {
+		for _, root := range []string{
+			"library/application support/" + id,
+			"library/containers/" + id,
+			"library/webkit/" + id,
+			"library/httpstorages/" + id,
+			"library/cookies/" + id + ".binarycookies",
+		} {
+			if relWithin(rel, root) {
+				return true
+			}
+		}
+	}
+	const supportPrefix = "library/application support/"
+	if strings.HasPrefix(rel, supportPrefix) {
+		rest := rel[len(supportPrefix):]
+		for _, p := range holdbackSupportPrefixes {
+			if strings.HasPrefix(rest, p) {
+				return true
+			}
+		}
+		for _, exact := range holdbackSupportExact {
+			if relWithin(rest, exact) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // bundleInfo is what the app reads from an app bundle's Info.plist.

@@ -88,7 +88,7 @@ func isBinaryPlist(data []byte) bool {
 
 // convertPlistToXML asks plutil for an XML copy of a binary plist on stdout.
 func convertPlistToXML(path string) ([]byte, error) {
-	cmd := exec.Command("plutil", "-convert", "xml1", "-o", "-", "--", path)
+	cmd := exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", "-", "--", path)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, err

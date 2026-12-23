@@ -45,7 +45,7 @@ func isAgentWorktreeArtifact(path, home string) bool {
 		}
 		tail := homeRel[len(wt.root)+1:]
 		name := filepath.Base(path)
-		if (!isArtifactName(name) && (isBundleDir(name) || !hasCacheDirTag(path))) || !artifactShape(path, name) {
+		if (!isArtifactName(name) && (isBundleDir(name) || !cacheDirTagProvesBuildOutput(path))) || !artifactShape(path, name) {
 			return false
 		}
 		parts := strings.Split(tail, "/")

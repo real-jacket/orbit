@@ -5438,9 +5438,9 @@ function toggleAppCheck(idx, ev) {
   const nextChecked = !app.checked;
   if (nextChecked && Array.isArray(app.subpaths) && selectedSubpaths(app, mode).length === 0) {
     app.subpaths.forEach(sp => {
-      if (sp.cleaned || sp.tier === 'protected') return;
+      if (sp.cleaned || sp.tier === 'protected' || sp.holdback) return;
       if (mode === 'standard') sp.checked = (sp.kind === 'app' || sp.kind === 'cache' || sp.kind === 'launch');
-      else if (mode === 'complete') sp.checked = true;
+      else if (mode === 'complete') sp.checked = ['app', 'cache', 'config', 'launch'].includes(sp.kind);
       else if (mode === 'cache_only') sp.checked = (sp.kind === 'cache');
     });
   }
@@ -5493,7 +5493,7 @@ function applyUninstallModeToApps(apps, mode) {
     app.keepPersonal = (mode !== 'complete');
     if (Array.isArray(app.subpaths)) {
       app.subpaths.forEach(sp => {
-        if (app.tier === 'protected' || sp.tier === 'protected' || sp.cleaned) sp.checked = false;
+        if (app.tier === 'protected' || sp.tier === 'protected' || sp.cleaned || sp.holdback) sp.checked = false;
         else if (mode === 'standard') sp.checked = (sp.kind === 'app' || sp.kind === 'cache' || sp.kind === 'launch');
         else if (mode === 'complete') sp.checked = ['app', 'cache', 'config', 'launch'].includes(sp.kind);
         else if (mode === 'cache_only') sp.checked = (sp.kind === 'cache');

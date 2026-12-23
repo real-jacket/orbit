@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -26,6 +28,27 @@ const (
 )
 
 func isExitFailure(err error) bool { return err != nil && strings.Contains(err.Error(), "exit status") }
+
+// isPlutilLintFailure reports whether plutil -lint exited strictly with status 1
+// (corrupt plist). Any other exit code (2, 126, 127), signal, or exec error is
+// treated as a lint failure rather than corrupt files.
+// Ported from tw93/Mole V1.78.0 lib/optimize/maintenance.sh _repair_preference_plists_lint_batch
+func isPlutilLintFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode() == 1
+	}
+	msg := err.Error()
+	idx := strings.Index(msg, "exit status 1")
+	if idx < 0 {
+		return false
+	}
+	end := idx + len("exit status 1")
+	return end == len(msg) || msg[end] < '0' || msg[end] > '9'
+}
 
 func capList(list []string, n int) []string {
 	if len(list) > n {
@@ -71,28 +94,70 @@ func (s *Scanner) trashStep(paths []string) (OptimizeReceipt, optimizeUndoRecord
 
 // lintPlists returns the files plutil reports as corrupt. A file that cannot be
 // read is unknown, never corrupt, and a plutil that fails to run condemns nothing.
-// Ported from tw93/Mole V1.70.0 lib/optimize/maintenance.sh _repair_preference_plists_in_dir
+// Ported from tw93/Mole V1.78.0 lib/optimize/maintenance.sh _repair_preference_plists_in_dir
 func (s *Scanner) lintPlists(ctx context.Context, files []string) (broken []string, partial bool) {
+	broken, partial, _ = s.lintPlistsChecked(ctx, files)
+	return broken, partial
+}
+
+// lintPlistsChecked bisects failing batches so a single corrupt file in a 256-file
+// batch costs O(log N) plutil invocations instead of N, and reports lintFailed on
+// any non-1 exit code or exec failure so callers never claim all files are healthy.
+// Ported from tw93/Mole V1.78.0 lib/optimize/maintenance.sh _repair_preference_plists_lint_batch
+func (s *Scanner) lintPlistsChecked(ctx context.Context, files []string) (broken []string, partial, lintFailed bool) {
 	for i := 0; i < len(files); i += plistLintBatch {
 		if ctx.Err() != nil {
-			return broken, true
+			return broken, true, lintFailed
 		}
 		chunk := files[i:min(i+plistLintBatch, len(files))]
-		if _, err := s.runCmd(ctx, "", "/usr/bin/plutil", append([]string{"-lint"}, chunk...)...); err == nil || !isExitFailure(err) {
-			continue
+		b, p, failed := s.lintPlistBisect(ctx, chunk)
+		broken = append(broken, b...)
+		if failed {
+			lintFailed = true
 		}
-		for _, f := range chunk {
-			if h, err := os.Open(f); err != nil {
-				continue
-			} else {
-				h.Close()
-			}
-			if _, err := s.runCmd(ctx, "", "/usr/bin/plutil", "-lint", f); isExitFailure(err) && ctx.Err() == nil && !s.whitelisted(f) {
-				broken = append(broken, f)
-			}
+		if p {
+			return broken, true, lintFailed
 		}
 	}
-	return broken, false
+	return broken, false, lintFailed
+}
+
+func (s *Scanner) lintPlistBisect(ctx context.Context, chunk []string) (broken []string, partial, lintFailed bool) {
+	if len(chunk) == 0 {
+		return nil, false, false
+	}
+	if ctx.Err() != nil {
+		return nil, true, false
+	}
+	_, err := s.runCmd(ctx, "", "/usr/bin/plutil", append([]string{"-lint"}, chunk...)...)
+	if err == nil {
+		return nil, false, false
+	}
+	if ctx.Err() != nil {
+		return nil, true, false
+	}
+	if !isPlutilLintFailure(err) {
+		return nil, false, true
+	}
+	if len(chunk) == 1 {
+		f := chunk[0]
+		h, openErr := os.Open(f)
+		if openErr != nil {
+			return nil, false, false
+		}
+		h.Close()
+		if s.whitelisted(f) {
+			return nil, false, false
+		}
+		return []string{f}, false, false
+	}
+	mid := len(chunk) / 2
+	left, lp, lf := s.lintPlistBisect(ctx, chunk[:mid])
+	if lp {
+		return left, true, lf
+	}
+	right, rp, rf := s.lintPlistBisect(ctx, chunk[mid:])
+	return append(left, right...), rp, lf || rf
 }
 
 func clearDiag(reason string) optimizeDiag {
@@ -182,32 +247,47 @@ func runSavedState(s *Scanner, _ context.Context) (OptimizeReceipt, optimizeUndo
 // ---- fix_broken_configs ----
 
 // brokenPreferences lints third-party preference plists and returns the corrupt ones.
-// Ported from tw93/Mole V1.70.0 lib/optimize/maintenance.sh fix_broken_preferences
-func (s *Scanner) brokenPreferences(ctx context.Context) (broken []string, partial bool, err error) {
+// Ported from tw93/Mole V1.78.0 lib/optimize/maintenance.sh fix_broken_preferences
+func (s *Scanner) brokenPreferences(ctx context.Context) (broken []string, partial, lintFailed bool, err error) {
 	prefs := filepath.Join(s.home, "Library", "Preferences")
 	entries, err := os.ReadDir(prefs)
 	if os.IsNotExist(err) {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	var files []string
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			partial = true
+			break
+		}
 		name := e.Name()
 		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".plist") || preferenceProtected(name, true) {
 			continue
 		}
 		files = append(files, filepath.Join(prefs, name))
 	}
-	_ = filepath.WalkDir(filepath.Join(prefs, "ByHost"), func(path string, d fs.DirEntry, werr error) error {
-		if werr == nil && d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".plist") && !preferenceProtected(d.Name(), false) {
-			files = append(files, path)
+	if !partial {
+		_ = filepath.WalkDir(filepath.Join(prefs, "ByHost"), func(path string, d fs.DirEntry, werr error) error {
+			if ctx.Err() != nil {
+				partial = true
+				return filepath.SkipAll
+			}
+			if werr == nil && d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".plist") && !preferenceProtected(d.Name(), false) {
+				files = append(files, path)
+			}
+			return nil
+		})
+	}
+	linted, lintPartial, failed := s.lintPlistsChecked(ctx, files)
+	for _, f := range linted {
+		if _, prot := s.scanProtection(f); !prot {
+			broken = append(broken, f)
 		}
-		return nil
-	})
-	broken, partial = s.lintPlists(ctx, files)
-	return broken, partial, nil
+	}
+	return broken, partial || lintPartial, failed, nil
 }
 
 // Ported from tw93/Mole V1.70.0 lib/optimize/maintenance.sh _preference_plist_is_protected
@@ -222,7 +302,7 @@ func preferenceProtected(name string, protectLoginwindow bool) bool {
 }
 
 func diagBrokenPrefs(s *Scanner, ctx context.Context) optimizeDiag {
-	broken, partial, err := s.brokenPreferences(ctx)
+	broken, partial, lintFailed, err := s.brokenPreferences(ctx)
 	switch {
 	case err != nil:
 		return unavailDiag("无法读取偏好设置目录，可能需要完全磁盘访问权限")
@@ -232,22 +312,34 @@ func diagBrokenPrefs(s *Scanner, ctx context.Context) optimizeDiag {
 	case len(broken) > 0:
 		return optimizeDiag{status: OptimizeNeeded, tier: "safe", items: s.shortPaths(broken),
 			reason: fmt.Sprintf("发现 %d 个无法读取的偏好设置文件，移入废纸篓后应用会重新生成", len(broken))}
+	case lintFailed:
+		return unavailDiag("偏好设置校验工具异常，未能确认文件状态，保持原状")
 	case partial:
 		return clearDiag("扫描达到时间上限，已检查的偏好设置都正常")
 	}
 	return clearDiag("第三方偏好设置文件都正常")
 }
 
-// Ported from tw93/Mole V1.70.0 lib/optimize/tasks.sh opt_fix_broken_configs
+// Ported from tw93/Mole V1.78.0 lib/optimize/tasks.sh opt_fix_broken_configs
 func runBrokenPrefs(s *Scanner, ctx context.Context) (OptimizeReceipt, optimizeUndoRecord) {
-	broken, _, err := s.brokenPreferences(ctx)
+	broken, partial, lintFailed, err := s.brokenPreferences(ctx)
 	if err != nil {
 		return OptimizeReceipt{Outcome: OutcomeFailed, Summary: "没有处理", Error: "无法读取偏好设置目录"}, optimizeUndoRecord{}
 	}
 	if len(broken) == 0 {
+		if lintFailed {
+			return OptimizeReceipt{Outcome: OutcomeFailed, Summary: "校验未完成", Error: "偏好设置校验工具异常，未能确认文件状态"}, optimizeUndoRecord{}
+		}
+		if partial {
+			return OptimizeReceipt{OK: true, Outcome: OutcomeUnchanged, Summary: "扫描达到时间上限，已检查的偏好设置都正常"}, optimizeUndoRecord{}
+		}
 		return OptimizeReceipt{OK: true, Outcome: OutcomeUnchanged, Summary: "第三方偏好设置文件都正常"}, optimizeUndoRecord{}
 	}
-	return s.trashStep(broken)
+	r, undo := s.trashStep(broken)
+	if partial && r.OK {
+		r.Details = append(r.Details, "扫描达到时间上限，其余偏好设置未在本次处理")
+	}
+	return r, undo
 }
 
 // ---- sqlite_vacuum ----
@@ -602,11 +694,25 @@ func stringArrayFragment(items []string) string {
 	return b.String()
 }
 
-// installedBundleIndex is installedAppIndex plus the other roots Mole's resolver walks.
-// Ported from tw93/Mole V1.70.0 lib/core/bundle_resolver.sh bundle_has_installed_app (filesystem scan)
-func (s *Scanner) installedBundleIndex() map[string]struct{} {
+var officeLicensingHelperPattern = regexp.MustCompile(`^com\.microsoft\.office\.licensingv[0-9]+\.helper$`)
+
+// installedBundleIndexChecked is installedAppIndex plus the other roots Mole's
+// resolver walks, reporting complete=false when any app root could not be read
+// (e.g. EACCES) so callers fail closed rather than assuming apps are uninstalled.
+// Ported from tw93/Mole V1.76.0 lib/core/bundle_resolver.sh bundle_has_installed_app
+func (s *Scanner) installedBundleIndexChecked() (map[string]struct{}, bool) {
+	complete := true
+	for _, dir := range s.defaultAppDirs() {
+		if _, err := os.ReadDir(dir); err != nil && !os.IsNotExist(err) {
+			complete = false
+		}
+	}
 	_, ids := s.installedAppIndex(s.home)
 	for _, dir := range []string{"/Applications/Setapp", filepath.Join(s.home, "Library", "Application Support", "Setapp", "Applications"), "/Library/Input Methods", filepath.Join(s.home, "Library", "Input Methods")} {
+		if _, err := os.ReadDir(dir); err != nil && !os.IsNotExist(err) {
+			complete = false
+			continue
+		}
 		for _, path := range s.matchingWildcardPaths(dir, "") {
 			if strings.HasSuffix(path, ".app") {
 				if id := readBundleInfo(path).identifier; id != "" {
@@ -615,11 +721,16 @@ func (s *Scanner) installedBundleIndex() map[string]struct{} {
 			}
 		}
 	}
+	return ids, complete
+}
+
+func (s *Scanner) installedBundleIndex() map[string]struct{} {
+	ids, _ := s.installedBundleIndexChecked()
 	return ids
 }
 
 // bundleInstalled is true when the app exists or when that is uncertain.
-// Ported from tw93/Mole V1.70.0 lib/core/bundle_resolver.sh bundle_has_installed_app
+// Ported from tw93/Mole V1.76.0 lib/core/bundle_resolver.sh bundle_has_installed_app
 func (s *Scanner) bundleInstalled(ctx context.Context, id string, index map[string]struct{}) bool {
 	if !reverseDNS.MatchString(id) {
 		return true
@@ -635,7 +746,7 @@ func (s *Scanner) bundleInstalled(ctx context.Context, id string, index map[stri
 			}
 		}
 	}
-	if id == "com.microsoft.autoupdate.helper" || id == "com.microsoft.office.licensingV2.helper" {
+	if lower == "com.microsoft.autoupdate.helper" || officeLicensingHelperPattern.MatchString(lower) {
 		for _, app := range []string{"Word", "Excel", "Powerpoint", "Outlook", "OneNote"} {
 			if _, ok := index["com.microsoft."+strings.ToLower(app)]; ok {
 				return true
@@ -670,7 +781,10 @@ func (s *Scanner) spotlightScan(ctx context.Context) (spotlightState, error) {
 		return spotlightState{}, err
 	}
 	st := spotlightState{snapshot: frag, rules: rules}
-	index := s.installedBundleIndex()
+	index, complete := s.installedBundleIndexChecked()
+	if !complete {
+		return st, nil
+	}
 	for _, rule := range rules {
 		if strings.HasPrefix(rule, "System.") || strings.HasPrefix(rule, "com.apple.") {
 			continue
@@ -735,22 +849,28 @@ func runSpotlightRules(s *Scanner, ctx context.Context) (OptimizeReceipt, optimi
 
 // ---- shared_file_list_repair ----
 
-// brokenSharedLists finds unreadable .sfl2/.sfl3/.sfl4 files, never touching recent documents.
-// Ported from tw93/Mole V1.70.0 lib/optimize/tasks.sh opt_shared_file_list_repair
-func (s *Scanner) brokenSharedLists(ctx context.Context) (broken []string, partial bool, err error) {
+// brokenSharedLists finds corrupt .sfl2/.sfl3/.sfl4 files, never touching recent
+// documents, separating protected corrupt files so they are never moved yet never
+// silently reported as healthy.
+// Ported from tw93/Mole V1.78.0 lib/optimize/tasks.sh opt_shared_file_list_repair
+func (s *Scanner) brokenSharedLists(ctx context.Context) (broken, protectedBroken []string, partial, lintFailed bool, err error) {
 	dir := filepath.Join(s.home, "Library", "Application Support", "com.apple.sharedfilelist")
 	if _, err := os.ReadDir(dir); err != nil {
 		if os.IsNotExist(err) {
-			return nil, false, nil
+			return nil, nil, false, false, nil
 		}
-		return nil, false, err
+		return nil, nil, false, false, err
 	}
 	var files []string
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, werr error) error {
+		if ctx.Err() != nil {
+			partial = true
+			return filepath.SkipAll
+		}
 		if werr != nil {
 			return nil
 		}
-		if d.IsDir() && d.Name() == "ApplicationRecentDocuments" {
+		if d.IsDir() && strings.Contains(d.Name(), "ApplicationRecentDocuments") {
 			return filepath.SkipDir
 		}
 		switch filepath.Ext(path) {
@@ -761,31 +881,70 @@ func (s *Scanner) brokenSharedLists(ctx context.Context) (broken []string, parti
 		}
 		return nil
 	})
-	broken, partial = s.lintPlists(ctx, files)
-	return broken, partial, nil
+	linted, lintPartial, failed := s.lintPlistsChecked(ctx, files)
+	for _, f := range linted {
+		if _, prot := s.scanProtection(f); prot {
+			protectedBroken = append(protectedBroken, f)
+			continue
+		}
+		broken = append(broken, f)
+	}
+	return broken, protectedBroken, partial || lintPartial, failed, nil
 }
 
 func diagSharedFileLists(s *Scanner, ctx context.Context) optimizeDiag {
-	broken, _, err := s.brokenSharedLists(ctx)
+	broken, protectedBroken, partial, lintFailed, err := s.brokenSharedLists(ctx)
 	switch {
 	case err != nil:
 		return unavailDiag("无法读取共享文件列表目录，可能需要完全磁盘访问权限")
-	case len(broken) == 0:
-		return clearDiag("访达收藏与最近项目的列表都正常")
+	case len(broken) > 0:
+		reason := fmt.Sprintf("发现 %d 个无法读取的共享文件列表，移入废纸篓后系统会重新生成", len(broken))
+		if len(protectedBroken) > 0 {
+			reason = fmt.Sprintf("发现 %d 个可修复的损坏共享文件列表，另有 %d 个受保护列表损坏将保持原状", len(broken), len(protectedBroken))
+		}
+		return optimizeDiag{status: OptimizeNeeded, tier: "safe", items: s.shortPaths(broken), reason: reason}
+	case len(protectedBroken) > 0:
+		return unavailDiag(fmt.Sprintf("发现 %d 个受保护的共享文件列表损坏，按安全策略保持原状", len(protectedBroken)))
+	case lintFailed:
+		return unavailDiag("共享文件列表校验工具异常，未能确认列表状态，保持原状")
+	case partial:
+		return clearDiag("扫描达到时间上限，已检查的共享文件列表都正常")
 	}
-	return optimizeDiag{status: OptimizeNeeded, tier: "safe", items: s.shortPaths(broken),
-		reason: fmt.Sprintf("发现 %d 个无法读取的共享文件列表，移入废纸篓后系统会重新生成", len(broken))}
+	return clearDiag("访达收藏与最近项目的列表都正常")
 }
 
 func runSharedFileLists(s *Scanner, ctx context.Context) (OptimizeReceipt, optimizeUndoRecord) {
-	broken, _, err := s.brokenSharedLists(ctx)
+	broken, protectedBroken, partial, lintFailed, err := s.brokenSharedLists(ctx)
 	if err != nil {
 		return OptimizeReceipt{Outcome: OutcomeFailed, Summary: "没有处理", Error: "无法读取共享文件列表目录"}, optimizeUndoRecord{}
 	}
 	if len(broken) == 0 {
+		if len(protectedBroken) > 0 {
+			r := OptimizeReceipt{Outcome: OutcomeFailed, Summary: fmt.Sprintf("有 %d 个受保护共享文件列表损坏，保持原状", len(protectedBroken)), Error: "受保护的共享文件列表不能自动移除"}
+			for _, p := range protectedBroken {
+				r.Failed = append(r.Failed, TrashFailure{Path: p, Error: "受保护的系统共享文件列表"})
+			}
+			return r, optimizeUndoRecord{}
+		}
+		if lintFailed {
+			return OptimizeReceipt{Outcome: OutcomeFailed, Summary: "校验未完成", Error: "共享文件列表校验工具异常，未能确认列表状态"}, optimizeUndoRecord{}
+		}
+		if partial {
+			return OptimizeReceipt{OK: true, Outcome: OutcomeUnchanged, Summary: "扫描达到时间上限，已检查的共享文件列表都正常"}, optimizeUndoRecord{}
+		}
 		return OptimizeReceipt{OK: true, Outcome: OutcomeUnchanged, Summary: "访达收藏与最近项目的列表都正常"}, optimizeUndoRecord{}
 	}
-	return s.trashStep(broken)
+	r, undo := s.trashStep(broken)
+	if len(protectedBroken) > 0 {
+		for _, p := range protectedBroken {
+			r.Failed = append(r.Failed, TrashFailure{Path: p, Error: "受保护的系统共享文件列表"})
+		}
+		if r.OK {
+			r.Outcome = OutcomeAttention
+			r.Summary = fmt.Sprintf("已把 %d 项移入废纸篓，另有 %d 项受保护列表保持原状", len(undo.Trashed), len(protectedBroken))
+		}
+	}
+	return r, undo
 }
 
 // ---- launch_agents_cleanup ----

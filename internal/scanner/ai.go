@@ -17,6 +17,13 @@ type aiVersionSpec struct {
 var aiVersionSpecs = []aiVersionSpec{
 	{root: ".local/share/claude/versions", launcher: ".local/bin/claude", tool: "Claude Code"},
 	{root: ".local/share/cursor-agent/versions", launcher: ".local/bin/cursor-agent", tool: "Cursor Agent"},
+	// Ported from tw93/Mole V1.75.0 lib/clean/dev.sh clean_dev_ai_agents
+	{
+		root:        "Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker/agent-cli/.local/share/cursor-agent/versions",
+		launcher:    "Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker/agent-cli/.local/bin/cursor-agent",
+		tool:        "Cursor Agent",
+		processName: "cursor-agent",
+	},
 	{root: ".copilot/pkg/universal", launcher: ".local/bin/copilot", tool: "GitHub Copilot CLI"},
 	{root: ".codex/packages/app-server-daemon/releases", launcher: ".codex/packages/app-server-daemon/current", tool: "Codex", processName: "codex"},
 	{
@@ -38,6 +45,24 @@ var aiVersionSpecs = []aiVersionSpec{
 type aiVersion struct {
 	path, reason string
 	modified     int64
+	uninstalled  bool
+}
+
+func (s *Scanner) aiVersionOwnerAbsent(spec aiVersionSpec) bool {
+	if _, owner, ok := s.personalRule(filepath.Join(s.home, spec.root)); ok {
+		return s.ownerAbsent(owner, nil)
+	}
+	switch spec.root {
+	case ".local/share/claude/versions":
+		return s.ownerAbsent(personalOwners[".claude"], nil)
+	case ".local/share/cursor-agent/versions":
+		return s.ownerAbsent(personalOwner{tool: "Cursor Agent", cmds: []string{"cursor-agent"}}, nil)
+	case ".copilot/pkg/universal":
+		return s.ownerAbsent(personalOwners[".copilot"], nil)
+	case ".codex/packages/app-server-daemon/releases":
+		return s.ownerAbsent(codexOwner, nil)
+	}
+	return false
 }
 
 // Match the launcher, not the newest mtime: an updater can pre-download its next version.
@@ -49,6 +74,13 @@ func (s *Scanner) versionInventory(spec aiVersionSpec, live bool) []aiVersion {
 	}
 	active, activeErr := s.activeAIVersion(spec)
 	processes, processErr := s.processSnapshot(live)
+	ownerGone := os.IsNotExist(activeErr) && s.aiVersionOwnerAbsent(spec)
+	activeRef := "~/" + spec.launcher
+	activeLabel := "当前启动器 " + activeRef + " 指向的版本，保持原状"
+	if spec.marker != "" {
+		activeRef = "~/" + spec.marker
+		activeLabel = "当前版本标记 " + activeRef + " 指向的版本，保持原状"
+	}
 	var versions []aiVersion
 	current := ""
 	for _, entry := range entries {
@@ -58,7 +90,7 @@ func (s *Scanner) versionInventory(spec aiVersionSpec, live bool) []aiVersion {
 		path := filepath.Join(root, entry.Name())
 		info, err := entry.Info()
 		recordReadError(path, err)
-		version := aiVersion{path: path}
+		version := aiVersion{path: path, uninstalled: ownerGone}
 		if err != nil {
 			version.reason = "版本元数据无法读取，保持原状"
 		} else {
@@ -68,9 +100,9 @@ func (s *Scanner) versionInventory(spec aiVersionSpec, live bool) []aiVersion {
 			}
 		}
 		resolved, resolveErr := filepath.EvalSymlinks(path)
-		if activeErr == nil && resolveErr == nil && withinPath(active, resolved) {
+		if !ownerGone && activeErr == nil && resolveErr == nil && withinPath(active, resolved) {
 			current = path
-			version.reason = "当前启动器指向的版本，保持原状"
+			version.reason = activeLabel
 		}
 		versions = append(versions, version)
 	}
@@ -81,24 +113,37 @@ func (s *Scanner) versionInventory(spec aiVersionSpec, live bool) []aiVersion {
 		return versions[i].path < versions[j].path
 	})
 	verified, verifyErr := s.activeAIVersion(spec)
+	if ownerGone && !os.IsNotExist(verifyErr) {
+		ownerGone = false
+	}
 	kept := false
 	for i := range versions {
 		version := &versions[i]
-		if current == "" || activeErr != nil || verifyErr != nil || verified != active {
-			version.reason = "当前启动版本无法稳定核验，所有版本保持原状"
-			continue
-		}
-		if processErr != nil || strings.TrimSpace(processes) == "" {
-			version.reason = "进程状态未知，不能证明旧版本闲置，保持原状"
-			continue
-		}
-		if version.path == current || version.reason != "" {
-			continue
-		}
-		if !kept {
-			version.reason = "保留最近的非当前版本作为备用，不清理"
-			kept = true
-			continue
+		if ownerGone {
+			if processErr != nil || strings.TrimSpace(processes) == "" {
+				version.reason = "进程状态未知，不能证明旧版本闲置，保持原状"
+				continue
+			}
+			if version.reason != "" {
+				continue
+			}
+		} else {
+			if current == "" || activeErr != nil || verifyErr != nil || verified != active {
+				version.reason = "当前启动版本无法稳定核验，所有版本保持原状"
+				continue
+			}
+			if processErr != nil || strings.TrimSpace(processes) == "" {
+				version.reason = "进程状态未知，不能证明旧版本闲置，保持原状"
+				continue
+			}
+			if version.path == current || version.reason != "" {
+				continue
+			}
+			if !kept {
+				version.reason = "保留最近的非当前版本作为备用，不清理"
+				kept = true
+				continue
+			}
 		}
 		resolved, _ := filepath.EvalSymlinks(version.path)
 		for _, command := range strings.Split(processes, "\n") {
@@ -154,16 +199,22 @@ func (s *Scanner) scanAIVersions(claims *catalogClaims) []map[string]any {
 	for _, spec := range aiVersionSpecs {
 		for _, version := range s.versionInventory(spec, false) {
 			tier, impact := "review", "已核验不是当前或备用版本。删除前会再次检查启动器和活跃进程；旧版本不会自动勾选。"
+			if version.uninstalled && version.reason == "" {
+				impact = spec.tool + " 已卸载，这里是它留下的程序版本；确认不再需要后可移入废纸篓，可从历史还原。"
+			}
 			if version.reason != "" {
 				tier, impact = "protected", version.reason
 			}
 			row := s.catalog(CatalogSpec{
 				ID: "ai_version:" + version.path, Category: spec.tool,
 				Name: spec.tool + " · " + filepath.Base(version.path), Roots: []string{version.path},
-				Tier: tier, Impact: impact, Rebuild: "仅移除完整旧版本；必要时重新安装",
+				Tier: tier, Reason: impact, Impact: impact, Rebuild: "仅移除完整旧版本；必要时重新安装",
 			}, claims, nil)
 			if row != nil {
 				row["band"], row["tool"] = "程序版本", spec.tool
+				if version.uninstalled {
+					row["uninstalled"] = true
+				}
 				rows = append(rows, row)
 			}
 		}

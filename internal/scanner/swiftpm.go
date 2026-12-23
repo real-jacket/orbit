@@ -22,16 +22,21 @@ func isSwiftPMScratchRoot(dir string) bool {
 	if name == ".build" {
 		return true
 	}
-	if isArtifactName(name) || !hasCacheDirTag(dir) {
+	if isArtifactName(name) {
 		return false
 	}
-	file, err := os.Open(filepath.Join(dir, "CACHEDIR.TAG"))
+	tag := filepath.Join(dir, "CACHEDIR.TAG")
+	if info, err := os.Lstat(tag); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(tag)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-	tag, err := io.ReadAll(io.LimitReader(file, 4096))
-	return err == nil && strings.Contains(string(tag), "Swift Package Manager")
+	buf, err := io.ReadAll(io.LimitReader(file, 4096))
+	content := string(buf)
+	return err == nil && strings.HasPrefix(content, cacheDirTagSig) && strings.Contains(content, "Swift Package Manager")
 }
 
 // Ported from tw93/Mole V1.72.0 lib/clean/project.sh is_swiftpm_packaged_scratch_dir

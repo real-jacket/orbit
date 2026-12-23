@@ -53,6 +53,14 @@ var (
 		}
 		return aiDataSpec{}
 	}()
+	staticAICursorEntry = func() aiDataSpec {
+		for _, entry := range staticAICacheSpecs {
+			if entry.spec.ID == "ai_cursor_cache" {
+				return entry
+			}
+		}
+		return aiDataSpec{}
+	}()
 	staticAILogRoots = func() []struct{ rel, relLower string } {
 		var out []struct{ rel, relLower string }
 		for _, entry := range staticAICacheSpecs {
@@ -105,6 +113,11 @@ func buildAICacheSpecs() []aiDataSpec {
 			roots = append(roots, "~/Library/Caches/"+tool.cache)
 		}
 		switch tool.id {
+		case "cursor":
+			// Ported from tw93/Mole V1.75.0 lib/clean/dev.sh clean_dev_ai_agents
+			for _, name := range []string{"CachedData", "CachedExtensionVSIXs", "DawnGraphiteCache", "DawnWebGPUCache", "logs"} {
+				roots = append(roots, "~/Library/Application Support/Cursor/"+name)
+			}
 		case "trae":
 			roots = append(roots, "~/Library/Caches/com.trae.app")
 		case "kiro":
@@ -193,6 +206,8 @@ func buildAICacheSpecs() []aiDataSpec {
 		{"copilot", "GitHub Copilot CLI", "safe", []string{"~/.copilot/logs"}, []string{"copilot", "github-copilot"}},
 		{"opencode", "OpenCode", "safe", []string{"~/.local/share/opencode/log"}, []string{"opencode", "OpenCode"}},
 		{"claude_desktop", "Claude Desktop", "safe", []string{"~/Library/Logs/Claude"}, []string{"Claude"}},
+		// Ported from tw93/Mole V1.75.0 lib/clean/dev.sh clean_dev_misc
+		{"cursor_agent", "Cursor / Cursor Agent", "safe", []string{"~/.local/share/cursor-agent", "~/Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker"}, []string{"Cursor", "cursor", "cursor-agent"}},
 		{"antigravity", "Antigravity", "review", []string{"~/.gemini/antigravity-cli/log"}, []string{"Antigravity", "antigravity-cli", "gemini"}},
 		{"qoder", "Qoder", "review", []string{"~/.qoder/logs", "~/Library/Application Support/com.qoder.app.stable/logs"}, []string{"Qoder", "qoder"}},
 	} {
@@ -294,6 +309,31 @@ func (s *Scanner) resolveAIDataSpecs() []aiDataSpec {
 				}
 			}
 			specs[i].spec.Roots = roots
+			continue
+		}
+		if entry.spec.ID == "ai_cursor_cache" {
+			// Ported from tw93/Mole V1.75.0 lib/clean/dev.sh clean_dev_ai_agents
+			supportBase := filepath.Join(s.home, "Library", "Application Support")
+			wsDir := filepath.Join(supportBase, "Cursor", "WebStorage")
+			if isRealDirChain(supportBase, "Cursor", "WebStorage") {
+				if buckets, err := readDirEntries(wsDir); err == nil {
+					added := 0
+					for _, bucket := range buckets {
+						if !bucket.IsDir() || bucket.Type()&os.ModeSymlink != 0 || isHidden(bucket.Name()) || !appDataComponent(bucket.Name()) {
+							continue
+						}
+						if !isRealDirChain(wsDir, bucket.Name(), "CacheStorage") {
+							continue
+						}
+						if added >= 200 {
+							recordReadWarning(wsDir, "动态缓存分区较多，只列出上限内的条目；其余未计入本次清理候选")
+							break
+						}
+						specs[i].spec.Roots = append(specs[i].spec.Roots, "~/Library/Application Support/Cursor/WebStorage/"+bucket.Name()+"/CacheStorage")
+						added++
+					}
+				}
+			}
 			continue
 		}
 		if entry.spec.ID == "ai_codex_cache" {
@@ -435,8 +475,8 @@ func aiCleanupData(path, home string) (aiDataSpec, string, bool) {
 		if r.entry.logFiles {
 			if len(relPath) > len(r.rel)+1 && relPath[len(r.rel)] == filepath.Separator && strings.EqualFold(relPath[:len(r.rel)], r.rel) {
 				rest := relPath[len(r.rel)+1:]
-				if !strings.ContainsRune(rest, filepath.Separator) && aiDiagnosticName(rest, r.entry.tool) {
-					root := filepath.Join(home, r.rel)
+				root := filepath.Join(home, r.rel)
+				if !strings.ContainsRune(rest, filepath.Separator) && aiDiagnosticNameInRoot(root, rest, r.entry.tool) {
 					if filepath.Dir(path) == root {
 						return r.entry, root, true
 					}
@@ -457,6 +497,17 @@ func aiCleanupData(path, home string) (aiDataSpec, string, bool) {
 			}
 		}
 	}
+	const cursorWSRel = "library/application support/cursor/webstorage"
+	if relWithin(relLower, cursorWSRel) && len(relPath) > len(cursorWSRel)+1 {
+		supportBase := filepath.Join(home, "Library", "Application Support")
+		wsRoot := filepath.Join(supportBase, "Cursor", "WebStorage")
+		parts := strings.Split(relPath[len(cursorWSRel)+1:], string(filepath.Separator))
+		if len(parts) >= 2 && appDataComponent(parts[0]) && !isHidden(parts[0]) && strings.EqualFold(parts[1], "CacheStorage") {
+			if isRealDirChain(supportBase, "Cursor", "WebStorage", parts[0], parts[1]) {
+				return staticAICursorEntry, filepath.Join(wsRoot, parts[0], parts[1]), true
+			}
+		}
+	}
 	return aiDataSpec{}, "", false
 }
 
@@ -470,6 +521,16 @@ func aiDiagnosticName(name, tool string) bool {
 	}
 	extension := strings.ToLower(filepath.Ext(name))
 	return extension == ".log" || tool == "Claude Code" && extension == ".txt"
+}
+
+func aiDiagnosticNameInRoot(root, name, tool string) bool {
+	if !aiDiagnosticName(name, tool) {
+		return false
+	}
+	if strings.EqualFold(filepath.Base(root), "anysphere.cursor-agent-worker") {
+		return strings.HasPrefix(strings.ToLower(name), "cursor-agent-worker-")
+	}
+	return true
 }
 
 func (s *Scanner) aiDataCleanupReason(path, root string, entry aiDataSpec, live bool) string {
@@ -581,7 +642,7 @@ func walkAIDiagnosticFiles(root, tool string, deadline time.Time, visit func(str
 			if time.Now().After(deadline) {
 				return context.DeadlineExceeded
 			}
-			if item.IsDir() || item.Type()&os.ModeSymlink != 0 || !aiDiagnosticName(item.Name(), tool) {
+			if item.IsDir() || item.Type()&os.ModeSymlink != 0 || !aiDiagnosticNameInRoot(root, item.Name(), tool) {
 				continue
 			}
 			info, err := item.Info()

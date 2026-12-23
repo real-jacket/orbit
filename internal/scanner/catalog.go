@@ -307,7 +307,7 @@ func cleanGroupSpecs() []CatalogSpec {
 				"~/.cache/uv",
 				"~/go/pkg/mod/cache/download",
 				"~/.cargo/registry/cache",
-				"~/Library/Caches/Homebrew",
+				"~/Library/Caches/Homebrew/downloads",
 			},
 			Tier:    "safe",
 			Reason:  "包管理器下载缓存，下次安装依赖时会自动重新下载",

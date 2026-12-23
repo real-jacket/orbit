@@ -136,8 +136,20 @@ func matchAppOwner(lower string, owners []appOwner) (appOwner, bool) {
 
 // cacheOwnerRunningReason blocks a direct child of ~/Library/Caches while the
 // app that owns it is running; the cache of a live app is in use.
+// Ported from tw93/Mole V1.75.0 lib/clean/user.sh _user_cache_root_held_by_singleton
 func (s *Scanner) cacheOwnerRunningReason(path string, live bool) string {
-	if filepath.Dir(path) != filepath.Join(s.home, "Library/Caches") {
+	cachesRoot := filepath.Join(s.home, "Library/Caches")
+	if !withinPath(path, cachesRoot) || strings.EqualFold(path, cachesRoot) {
+		return ""
+	}
+	rel := path[len(cachesRoot)+1:]
+	if rel != "" {
+		top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		if !reverseDNS.MatchString(top) && s.mirrorAppSupportSingletonBusy(top) {
+			return top + " 正在运行，暂缓清理"
+		}
+	}
+	if !strings.EqualFold(filepath.Dir(path), cachesRoot) {
 		return ""
 	}
 	owner, ok := matchAppOwner(strings.ToLower(filepath.Base(path)), s.installedAppOwners(live))
@@ -154,6 +166,35 @@ func (s *Scanner) cacheOwnerRunningReason(path string, live bool) string {
 		}
 	}
 	return ""
+}
+
+// mirrorAppSupportSingletonBusy checks ~/Library/Application Support/<name> up
+// to depth 2 for a live SingletonLock (covering BraveSoftware/Brave-Browser,
+// Arc/User Data, Dia/User Data, Vivaldi, Microsoft Edge, Chromium).
+func (s *Scanner) mirrorAppSupportSingletonBusy(name string) bool {
+	mirror := filepath.Join(s.home, appSupport, name)
+	if !realDir(mirror) {
+		return false
+	}
+	if appSupportInUse(mirror) {
+		return true
+	}
+	for _, e1 := range readDir(mirror) {
+		d1 := filepath.Join(mirror, e1.name)
+		if !realDir(d1) {
+			continue
+		}
+		if appSupportInUse(d1) {
+			return true
+		}
+		for _, e2 := range readDir(d1) {
+			d2 := filepath.Join(d1, e2.name)
+			if realDir(d2) && appSupportInUse(d2) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Application Support caches and sandbox data have the same running owner as
@@ -245,7 +286,7 @@ func (s *Scanner) runningAppOwners(live bool) ([]appOwner, error) {
 var regenerableCaches = map[string]string{
 	"go-build": "Go 编译缓存", "typescript": "TypeScript 类型缓存", "node-gyp": "node-gyp 头文件缓存",
 	"electron": "Electron 下载缓存", "pip": "pip 下载缓存",
-	"homebrew": "Homebrew 下载缓存", "bun": "Bun 下载缓存", "yarn": "Yarn 下载缓存", "pnpm": "pnpm 下载缓存",
+	"bun": "Bun 下载缓存", "yarn": "Yarn 下载缓存", "pnpm": "pnpm 下载缓存",
 	"cocoapods": "CocoaPods 缓存", "org.swift.swiftpm": "SwiftPM 缓存", "pypoetry": "Poetry 缓存",
 	"pre-commit": "pre-commit 环境缓存", "puppeteer": "Puppeteer 下载缓存",
 	"prisma": "Prisma 引擎缓存", "jetbrains": "JetBrains 索引缓存", "sentrycrash": "崩溃上报缓存",

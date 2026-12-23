@@ -14,6 +14,8 @@ import (
 // builderNames are the command names that can hold a project's build artifacts open.
 var builderNames = map[string]bool{
 	"node": true, "npm": true, "pnpm": true, "yarn": true, "bun": true, "cargo": true, "rustc": true,
+	"rustup": true, "rustup-init": true, "rustdoc": true, "rustfmt": true, "cargo-clippy": true, "clippy-driver": true, "cargo-nextest": true,
+	"corepack": true, "mise": true, "tsserver": true, "typescript-language-server": true, "vtsls": true,
 	"java": true, "gradle": true, "python": true, "python3": true, "uv": true, "xcodebuild": true, "swift-frontend": true,
 	"xcode": true, "sourcekitservice": true, "xcbbuildservice": true,
 	"ruby": true, "npx": true,
@@ -35,7 +37,9 @@ var cacheOwnerRules = []struct {
 }{
 	{[]string{"Library/Caches/com.apple.Safari"}, []string{"Safari"}, ""},
 	{[]string{"Library/Caches/Google"}, []string{"Google Chrome"}, ""},
+	{[]string{"Library/Caches/Chromium"}, []string{"Chromium"}, ""},
 	{[]string{"Library/Caches/Firefox"}, []string{"Firefox"}, ""},
+	{[]string{"Library/Caches/Dew", "Library/Caches/com.dewbrowser.macos"}, []string{"Dew"}, ""},
 	{[]string{"Library/Developer/Xcode/DerivedData"}, []string{"Xcode", "xcodebuild", "swift-frontend"}, ""},
 	{[]string{"Library/Developer/CoreSimulator/Caches"}, []string{"Simulator", "CoreSimulatorService", simulatorBooted}, ""},
 	{[]string{"Library/Caches/Cursor"}, []string{"Cursor", "cursor-agent"}, ""},
@@ -43,14 +47,18 @@ var cacheOwnerRules = []struct {
 	{[]string{"Library/Caches/com.openai.chat"}, []string{"ChatGPT"}, ""},
 	{[]string{"Library/Caches/com.anthropic.claudefordesktop"}, []string{"Claude"}, ""},
 	{[]string{"Library/Caches/com.lmstudio.lmstudio"}, []string{"LM Studio", "LMStudio"}, ""},
+	{[]string{"Library/Caches/typescript", ".cache/typescript"},
+		[]string{"Visual Studio Code", "Code", "Code - Insiders", "Cursor", "Windsurf", "VSCodium", "Zed", "Zed Preview", "Trae", "tsserver", "typescript-language-server", "vtsls"}, "tsserver"},
 	{[]string{".npm/_cacache"}, nil, "npm"},
 	{[]string{"Library/Caches/pnpm"}, nil, "pnpm"},
 	{[]string{"Library/Caches/Yarn"}, nil, "yarn"},
+	{[]string{".cache/node/corepack"}, []string{"corepack", "pnpm", "pnpx", "yarn", "yarnpkg"}, "corepack"},
+	{[]string{"Library/Caches/mise"}, []string{"mise"}, "mise"},
 	{[]string{".bun/install/cache"}, []string{"bun"}, ""},
 	{[]string{"Library/Caches/pip"}, nil, "pip"},
 	{[]string{".cache/uv"}, []string{"uv"}, ""},
 	{[]string{"go/pkg/mod/cache/download", "Library/Caches/go-build"}, []string{"go"}, ""},
-	{[]string{".cargo/registry/cache"}, []string{"cargo", "rustc"}, ""},
+	{[]string{".cargo/registry/cache", ".rustup/downloads"}, []string{"rustup", "rustup-init", "cargo", "rustc", "rustdoc", "rustfmt", "cargo-clippy", "clippy-driver", "cargo-nextest"}, ""},
 	{[]string{"Library/Caches/Homebrew"}, []string{"brew"}, "brew"},
 }
 
@@ -91,6 +99,12 @@ func cliRunning(procs []builderProc, tool string) bool {
 					return true
 				}
 				markers, always = []string{"gradle", "gradlew"}, true
+			case "tsserver":
+				markers, always = []string{"tsserver", "tsserver.js", "typescript-language-server", "vtsls"}, true
+			case "corepack":
+				markers, always = []string{"corepack", "corepack.js", "pnpm", "pnpm.cjs", "pnpm.mjs", "pnpx", "yarn", "yarn.js", "yarn.cjs", "yarnpkg"}, true
+			case "mise":
+				markers, always = []string{"mise"}, true
 			}
 			if !containsString(markers, base) {
 				continue

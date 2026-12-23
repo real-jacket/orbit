@@ -82,10 +82,11 @@ func isPurgeProjectRoot(dir string) bool {
 	return false
 }
 
-// hasCacheDirTag reports whether dir carries a valid CACHEDIR.TAG (a regular
-// file, not a link, that starts with the standard signature).
-// Ported from tw93/Mole V1.70.0 lib/clean/purge_shared.sh mole_dir_has_cachedir_tag
-func hasCacheDirTag(dir string) bool {
+// cacheDirTagProvesBuildOutput reports whether dir's CACHEDIR.TAG proves it is
+// a Cargo or SwiftPM build output directory (a bare CACHEDIR.TAG placed for
+// backup tools like restic/borg/Kopia does not prove a directory is build output).
+// Ported from tw93/Mole V1.76.0 lib/clean/purge_shared.sh mole_cachedir_tag_proves_build_output
+func cacheDirTagProvesBuildOutput(dir string) bool {
 	tag := filepath.Join(dir, "CACHEDIR.TAG")
 	if info, err := os.Lstat(tag); err != nil || !info.Mode().IsRegular() {
 		return false
@@ -95,9 +96,30 @@ func hasCacheDirTag(dir string) bool {
 		return false
 	}
 	defer file.Close()
-	head := make([]byte, len(cacheDirTagSig))
-	n, _ := file.Read(head)
-	return string(head[:n]) == cacheDirTagSig
+	buf := make([]byte, 1024)
+	n, _ := file.Read(buf)
+	content := string(buf[:n])
+	if !strings.HasPrefix(content, cacheDirTagSig) {
+		return false
+	}
+	return strings.Contains(content, "created by cargo") || strings.Contains(content, "Swift Package Manager")
+}
+
+// topLevelSourceManifests protect source projects that happen to be named like
+// a build folder (e.g. build/, dist/, target/) even before `git init`.
+// Ported from tw93/Mole V1.77.0 lib/clean/project.sh purge_artifact_has_authored_content
+var topLevelSourceManifests = []string{
+	"Cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "Package.swift", "pyproject.toml",
+}
+
+func hasTopLevelSourceManifest(dir string) bool {
+	for _, name := range topLevelSourceManifests {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+			return true
+		}
+	}
+	return false
 }
 
 // walkArtifacts lists build artifacts and Git repositories below root within
@@ -149,11 +171,11 @@ func (s *Scanner) walkArtifactsIn(root, dir string, depth int, rootIsProject boo
 		}
 		name, path := item.name, dir+"/"+item.name
 		kind, isArtifact := artifactKinds[name]
-		if !isArtifact && !isBundleDir(name) && hasCacheDirTag(path) {
+		if !isArtifact && !isBundleDir(name) && cacheDirTagProvesBuildOutput(path) {
 			kind, isArtifact = cacheDirTagKind, true
 		}
-		// A repository may itself be named build, dist or another artifact name.
-		if isArtifact && !exists(filepath.Join(path, ".git")) {
+		// A repository or source project may itself be named build, dist or target.
+		if isArtifact && !exists(filepath.Join(path, ".git")) && !hasTopLevelSourceManifest(path) {
 			if _, protected := s.scanProtection(path); !protected && (depth > 1 || rootIsProject) && artifactShape(path, name) {
 				for _, output := range swiftPMArtifacts(path) {
 					if _, protected := s.scanProtection(output); !protected {
@@ -297,7 +319,7 @@ func nodeModulesGuardWithFacts(path string, deadline time.Time, facts *artifactC
 // nothing about hand edits. Mole skips only the top-level .cache; orbit also
 // skips the other well-known cache folders and install records.
 var (
-	nodeToolDirs  = map[string]bool{".cache": true, ".vite": true, ".vite-temp": true, ".parcel-cache": true, ".turbo": true, ".eslintcache": true}
+	nodeToolDirs  = map[string]bool{".cache": true, ".vite": true, ".vite-temp": true, ".vitest-cache": true, ".parcel-cache": true, ".turbo": true, ".eslintcache": true}
 	nodeToolFiles = map[string]bool{
 		".package-lock.json": true, ".modules.yaml": true, ".yarn-state.yml": true, ".yarn-integrity": true,
 		".pnpm-workspace-state.json": true, ".pnpm-workspace-state-v1.json": true, ".eslintcache": true, ".DS_Store": true, "lock.yaml": true,
@@ -365,6 +387,10 @@ func guardArtifact(c *artifactCandidate, deadline time.Time) {
 }
 
 func guardArtifactAtPriority(c *artifactCandidate, deadline time.Time) {
+	if hasTopLevelSourceManifest(c.path) {
+		c.protect = "目录顶层包含源码工程清单文件，可能是项目源码目录，保持原状"
+		return
+	}
 	facts := inspectArtifactContent(c.path, deadline, true)
 	switch {
 	case facts.authored:
@@ -404,8 +430,17 @@ func (s *Scanner) measureArtifacts(found []artifactCandidate, probeDeadline time
 					if size.bytes < minArtifactBytes && !size.partial {
 						continue
 					}
-					c.bytes, c.files, c.partial, c.modified = size.bytes, size.files, size.partial, max(size.modified, modifiedTime(c.path))
+					mod := size.modified
+					if mod == 0 {
+						mod = modifiedTime(c.path)
+					}
+					c.bytes, c.files, c.partial, c.modified = size.bytes, size.files, size.partial, mod
 					guardArtifact(&c, probeDeadline)
+					if c.protect == "" {
+						if reason := s.launchAgentArtifactReason(c.path); reason != "" {
+							c.protect = reason
+						}
+					}
 					mu.Lock()
 					out = append(out, c)
 					mu.Unlock()

@@ -153,7 +153,7 @@ func (s *Scanner) appSupportSweep() []moleHit {
 		if isHidden(app) || moleProtectedName(app) || isCriticalSystemComponent(app) || !realDir(dir) {
 			continue
 		}
-		if _, protected := s.scanProtection(dir); protected || appSupportInUse(dir) {
+		if _, protected := s.scanProtection(dir); protected || s.appSupportDirBusy(dir, false) {
 			continue
 		}
 		var found []moleHit
@@ -204,6 +204,8 @@ func (s *Scanner) containerStubs() []moleHit {
 	dir := filepath.Join(s.home, containers)
 	var hits []moleHit
 	var index map[string]struct{}
+	indexLoaded := false
+	indexComplete := true
 	for _, entry := range readDir(dir) {
 		name := entry.name
 		if a, _ := path.Match("com.macpaw.CleanMyMac*", name); !a {
@@ -230,12 +232,17 @@ func (s *Scanner) containerStubs() []moleHit {
 			id = name[i+1:]
 		}
 		if !installed {
-			if index == nil {
-				index = s.installedBundleIndex()
+			if !indexLoaded {
+				index, indexComplete = s.installedBundleIndexChecked()
+				indexLoaded = true
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			installed = s.bundleInstalled(ctx, id, index)
-			cancel()
+			if !indexComplete {
+				installed = true
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				installed = s.bundleInstalled(ctx, id, index)
+				cancel()
+			}
 		}
 		if !installed {
 			hits = append(hits, moleHit{path: stub})
@@ -310,15 +317,82 @@ func (s *Scanner) mailUntouchedCopy(root, p string, now time.Time) bool {
 		fileBirth <= dirBirth+2 && dirInfo.ModTime().Unix() <= dirBirth+2
 }
 
-// gapsCleanupReason adds the live checks of the rules above to the shared
-// boundary: a running Chromium app keeps the caches of its data folder, and an
-// open firmware file stays.
-func (s *Scanner) gapsCleanupReason(p string, live bool) string {
+// appSupportDirBusy checks SingletonLock and, for Chromium/Electron data folders
+// without SingletonLock (e.g. MongoDB Compass), falls back to full command-line
+// matching on --user-data-dir=<dir> (fail-closed when process lookup fails).
+// Ported from tw93/Mole V1.77.0 lib/clean/user.sh app_support_dir_in_use
+func (s *Scanner) appSupportDirBusy(dir string, live bool) bool {
+	if appSupportInUse(dir) {
+		return true
+	}
+	if !realDir(filepath.Join(dir, "Code Cache")) && !realDir(filepath.Join(dir, "GPUCache")) {
+		return false
+	}
+	running, known := s.userDataDirRunning(dir, live)
+	return !known || running
+}
+
+// appSupportPathHeldBySingleton checks up to 3 levels beneath Application Support
+// for a live SingletonLock or --user-data-dir= process (covering Google/Chrome,
+// Arc/User Data, Dia/User Data, BraveSoftware/Brave-Browser, etc.).
+// Ported from tw93/Mole V1.75.0 lib/clean/caches.sh app_support_path_held_by_singleton
+func (s *Scanner) appSupportPathHeldBySingleton(p string, live bool) (string, bool) {
 	base := filepath.Join(s.home, appSupport)
-	if rel, err := filepath.Rel(base, p); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		app := strings.SplitN(rel, string(filepath.Separator), 2)[0]
-		if appSupportInUse(filepath.Join(base, app)) {
-			return app + " 正在运行，暂缓清理"
+	rel, err := filepath.Rel(base, p)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	limit := len(parts)
+	if limit > 3 {
+		limit = 3
+	}
+	cur := base
+	for i := 0; i < limit; i++ {
+		cur = filepath.Join(cur, parts[i])
+		if s.appSupportDirBusy(cur, live) {
+			return parts[0], true
+		}
+	}
+	return "", false
+}
+
+// gapsCleanupReason adds the live checks of the rules above to the shared
+// boundary: a running Chromium app keeps the caches of its data folder, a
+// protected Service Worker origin stays, and an open firmware file stays.
+func (s *Scanner) gapsCleanupReason(p string, live bool) string {
+	if app, busy := s.appSupportPathHeldBySingleton(p, live); busy {
+		return app + " 正在运行，暂缓清理"
+	}
+	slashPath := filepath.ToSlash(filepath.Clean(p))
+	lower := strings.ToLower(slashPath)
+	const swMarker = "/service worker/cachestorage"
+	if idx := strings.Index(lower, swMarker); idx >= 0 {
+		afterIdx := idx + len(swMarker)
+		if afterIdx == len(lower) {
+			if prot, unread := swStorageHasProtectedOrigin(p); prot {
+				if unread {
+					return "无法读取 Service Worker 站点索引，保持原状"
+				}
+				return "常用在线工具与协作站点的 Service Worker 离线缓存保持原状"
+			}
+		} else if lower[afterIdx] == '/' {
+			rest := strings.Trim(slashPath[afterIdx+1:], "/")
+			if rest != "" {
+				parts := strings.Split(rest, "/")
+				storageRoot := filepath.FromSlash(slashPath[:afterIdx])
+				originDir := filepath.Join(storageRoot, parts[0])
+				prot, unread := swOriginDirProtected(originDir)
+				if !prot && len(parts) >= 2 {
+					prot, unread = swCacheOriginProtected(filepath.Join(originDir, parts[1]))
+				}
+				if prot {
+					if unread {
+						return "无法读取 Service Worker 站点索引，保持原状"
+					}
+					return "常用在线工具与协作站点的 Service Worker 离线缓存保持原状"
+				}
+			}
 		}
 	}
 	if device, ok := simulatorLeafDevice(p, s.home); ok && !simulatorShutDown(device) {

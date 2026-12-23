@@ -37,10 +37,13 @@ type Scanner struct {
 
 	// processTTL is how long display-time checks may reuse one `ps` table; zero
 	// means always ask. The move boundary (live) never reads the cached table.
-	processTTL time.Duration
-	psMu       sync.Mutex
-	psOutput   string
-	psAt       time.Time
+	processTTL   time.Duration
+	psMu         sync.Mutex
+	psOutput     string
+	psAt         time.Time
+	psArgsMu     sync.Mutex
+	psArgsOutput string
+	psArgsAt     time.Time
 
 	builderMu    sync.Mutex // display-time cache of the builder attribution snapshot
 	builderProcs []builderProc
@@ -271,11 +274,14 @@ func (s *Scanner) measureDirectory(path string, maxFiles int, budget time.Durati
 	// sections side by side spends it walking, not queueing.
 	walkSlots <- struct{}{}
 	defer func() { <-walkSlots }()
-	total := dirSize{modified: info.ModTime().Unix(), deadline: time.Now().Add(budget), directory: true}
+	total := dirSize{deadline: time.Now().Add(budget), directory: true}
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		total.dev = uint64(uint32(stat.Dev))
 	}
 	readErr := walkDir(path, maxFiles, &total)
+	if total.modified == 0 {
+		total.modified = info.ModTime().Unix()
+	}
 	if total.mount != "" {
 		recordReadWarningKind(total.mount, mountedVolumeReason, warnSystem)
 	}
@@ -421,7 +427,9 @@ func (r *walkRun) visit(dir string, root bool, pacer *fsread.ScanPacer) {
 func (r *walkRun) addFile(item dirItem) {
 	total := r.total
 	total.files++
-	total.modified = max(total.modified, item.mtime)
+	if item.name != ".DS_Store" {
+		total.modified = max(total.modified, item.mtime)
+	}
 	if item.nlink > 1 {
 		if total.linked == nil {
 			total.linked = make(map[[2]uint64]bool)

@@ -126,7 +126,7 @@ func TestCleanupFilesDoNotInventReadWarnings(t *testing.T) {
 	home := fixtureHome(t)
 	t.Cleanup(func() { clearReadWarnings(home) })
 	s := policyScanner(home)
-	for _, relative := range []string{"Library/Suggestions/entities.db-shm", "Library/Caches/INSTALLATION"} {
+	for _, relative := range []string{"Library/Caches/com.example.demo/entities.db-shm", "Library/Caches/INSTALLATION"} {
 		path := filepath.Join(home, relative)
 		writeFile(t, path, "fixture")
 		for _, live := range []bool{false, true} {

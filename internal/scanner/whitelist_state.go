@@ -99,11 +99,13 @@ func (s *Scanner) AddWhitelistEntryWithStatus(raw string) (Whitelist, bool, erro
 	if err != nil {
 		return s.whitelist(), false, err
 	}
-	if entry == finderMetadataSentinel {
-		if err := s.ensureSafetyWhitelist(); err != nil {
-			return s.whitelist(), false, err
+	if isWhitelistSentinel(entry) {
+		if entry == finderMetadataSentinel {
+			if err := s.ensureSafetyWhitelist(); err != nil {
+				return s.whitelist(), false, err
+			}
+			return s.refreshWhitelist(), false, nil
 		}
-		return s.refreshWhitelist(), false, nil
 	}
 	if s.isSafetyWhitelistPattern(entry) {
 		return s.whitelist(), false, fmt.Errorf("这是保护 macOS 自身的条目，始终生效，无需重复添加")
@@ -132,7 +134,7 @@ func (s *Scanner) AddWhitelistEntryWithStatus(raw string) (Whitelist, bool, erro
 		content += "\n"
 	}
 	content += entry + "\n"
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := writeWhitelistAtomic(path, []byte(content)); err != nil {
 		return s.whitelist(), false, err
 	}
 	return s.refreshWhitelist(), false, nil
@@ -167,7 +169,7 @@ func (s *Scanner) CleanWhitelistWarnings() (Whitelist, int, error) {
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := writeWhitelistAtomic(path, []byte(content)); err != nil {
 		return s.whitelist(), 0, err
 	}
 	return s.refreshWhitelist(), removed, nil
@@ -217,7 +219,7 @@ func (s *Scanner) RemoveWhitelistEntry(raw string) (Whitelist, error) {
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := writeWhitelistAtomic(path, []byte(content)); err != nil {
 		return s.whitelist(), err
 	}
 	return s.refreshWhitelist(), nil
@@ -257,5 +259,101 @@ func (s *Scanner) ensureSafetyWhitelist() error {
 	if !added {
 		return nil
 	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	return writeWhitelistAtomic(path, []byte(content))
+}
+
+// resolveWhitelistWriteTarget resolves a symlink chain for atomic replacement.
+// Existing targets resolve via EvalSymlinks; dangling symlinks resolve hop by
+// hop against the physical parent directory (capped at 40 hops). Loop or
+// permission errors fail closed instead of overwriting the symlink.
+func resolveWhitelistWriteTarget(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err == nil && resolved != "" {
+		return resolved, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+	cur := path
+	for hop := 0; hop < 40; hop++ {
+		st, lerr := os.Lstat(cur)
+		if os.IsNotExist(lerr) {
+			return cur, nil
+		}
+		if lerr != nil {
+			return "", lerr
+		}
+		if st.Mode()&os.ModeSymlink == 0 {
+			return cur, nil
+		}
+		link, rerr := os.Readlink(cur)
+		if rerr != nil {
+			return "", rerr
+		}
+		if filepath.IsAbs(link) {
+			cur = filepath.Clean(link)
+			continue
+		}
+		parent := filepath.Dir(cur)
+		if physParent, perr := filepath.EvalSymlinks(parent); perr == nil && physParent != "" {
+			parent = physParent
+		}
+		cur = filepath.Clean(filepath.Join(parent, link))
+	}
+	return "", fmt.Errorf("符号链接层级过多：%s", path)
+}
+
+// writeWhitelistAtomic replaces the whitelist file atomically, writing through
+// a symlink target when path is a symlink and preserving existing permissions.
+// Ported from tw93/Mole V1.77.0 lib/manage/whitelist.sh
+func writeWhitelistAtomic(path string, data []byte) error {
+	target, err := resolveWhitelistWriteTarget(path)
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	}
+	dir := filepath.Dir(target)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".whitelist-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

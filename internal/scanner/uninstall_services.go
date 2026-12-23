@@ -50,6 +50,10 @@ type UninstallReceipt struct {
 	Reloaded []string         `json:"reloaded"` // stopped, then started again because the Trash move failed
 	Failed   []ServiceFailure `json:"failed"`
 	Casks    []CaskNote       `json:"casks"`
+	// SystemExtensions lists read-only .systemextension / .dext bundles found under
+	// /Library/SystemExtensions matching a removed app's bundle ID so the user can
+	// remove them via System Settings or systemextensionsctl.
+	SystemExtensions []string `json:"systemExtensions,omitempty"`
 	// LoginItemsManual is true when an app was removed: its entry in System
 	// Settings > Login Items is not touched, see the note on removeLoginItem.
 	LoginItemsManual bool `json:"loginItemsManual"`
@@ -69,10 +73,12 @@ type trashHooks struct {
 
 const launchctlTimeout = 10 * time.Second
 
-// caskrooms and lsregisterPath are variables so tests never look at, or call, the real ones.
+// caskrooms, lsregisterPath and systemExtensionsRoot are variables so tests never
+// look at, or call, the real system locations.
 var (
-	caskrooms      = []string{"/opt/homebrew/Caskroom", "/usr/local/Caskroom"}
-	lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	caskrooms            = []string{"/opt/homebrew/Caskroom", "/usr/local/Caskroom"}
+	lsregisterPath       = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	systemExtensionsRoot = "/Library/SystemExtensions"
 )
 
 // launchLabelOK accepts only labels that are safe to hand to launchctl. A
@@ -357,7 +363,8 @@ func (p *uninstallPlan) dropStopped(label string) {
 // guard before bootout_login_item_helpers): helper ids are identical across
 // siblings, so booting them out would stop the surviving install's helper.
 func (p *uninstallPlan) siblingInstalled(app uninstallApp) bool {
-	for _, dir := range p.s.defaultAppDirs() {
+	appDirs := p.s.defaultAppDirs()
+	for _, dir := range appDirs {
 		entries, err := readDirEntries(dir)
 		if err != nil {
 			if !os.IsNotExist(err) {
@@ -367,6 +374,9 @@ func (p *uninstallPlan) siblingInstalled(app uninstallApp) bool {
 		}
 		for _, entry := range entries {
 			other := filepath.Join(dir, entry.Name())
+			if entry.Type()&os.ModeSymlink != 0 && symlinkTargetListedIn(other, appDirs) {
+				continue
+			}
 			if _, selected := p.apps[other]; selected || !isAppBundle(other) || other == app.path {
 				continue
 			}
@@ -401,7 +411,55 @@ func (p *uninstallPlan) moved(path, trashed string) {
 		}
 		p.receipt.Stopped = append(p.receipt.Stopped, StoppedService{Label: id, Kind: "helper"})
 	}
+	for _, ext := range findRemainingSystemExtensions(app.bundleID, systemExtensionsRoot) {
+		if !containsString(p.receipt.SystemExtensions, ext) {
+			p.receipt.SystemExtensions = append(p.receipt.SystemExtensions, ext)
+		}
+	}
 	p.trashed = append(p.trashed, trashed)
+}
+
+// findRemainingSystemExtensions scans root up to depth 3 for *.systemextension
+// and *.dext bundles matching bundleID at a dot/extension boundary. Read-only.
+// Ported from tw93/Mole V1.76.0 bin/uninstall.sh _uninstall_leaves_system_extension
+func findRemainingSystemExtensions(bundleID, root string) []string {
+	if !appResidualID(bundleID) || root == "" {
+		return nil
+	}
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	idLower := strings.ToLower(bundleID)
+	var found []string
+	var walk func(dir string, depth int)
+	walk = func(dir string, depth int) {
+		if depth > 3 {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			lower := strings.ToLower(name)
+			p := filepath.Join(dir, name)
+			if strings.HasSuffix(lower, ".systemextension") || strings.HasSuffix(lower, ".dext") {
+				stem := strings.TrimSuffix(strings.TrimSuffix(lower, ".systemextension"), ".dext")
+				if stem == idLower || strings.HasPrefix(stem, idLower+".") {
+					found = append(found, p)
+				}
+				continue
+			}
+			if entry.IsDir() && entry.Type()&os.ModeSymlink == 0 && depth < 3 {
+				walk(p, depth+1)
+			}
+		}
+	}
+	walk(root, 1)
+	sort.Strings(found)
+	return found
 }
 
 // afterMove is the best effort LaunchServices work, run once per uninstall after the receipt is ready.

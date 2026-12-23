@@ -265,6 +265,9 @@ func (s *Scanner) appMetadataInventory(appDirs []string) appMetadataInventory {
 		if withinPath(path, "/System/Applications") {
 			continue
 		}
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && symlinkTargetListedIn(path, thirdPartyDirs) {
+			continue
+		}
 		key := strings.ToLower(filepath.Clean(path))
 		if _, loaded := index.bundles[key]; loaded {
 			continue

@@ -72,7 +72,9 @@ var (
 			{".cursor", "Cursor 扩展、工作树和个人配置保持原状"},
 			{".copilot", "Copilot 会话、插件、配置与凭据保持原状"},
 			{".gemini", "Gemini 会话、项目资料与凭据保持原状"},
+			{".grok/sessions", "Grok 会话与个人资料保持原状"},
 			{".qoder", "Qoder 会话、项目资料与凭据保持原状"},
+			{".oh-my-zsh/cache/completions", "Oh My Zsh 补全缓存，清理后会影响终端自动补全，保持原状"},
 			{".continue", "Continue 会话、索引与个人配置保持原状"},
 			{".codeium", "Windsurf 会话、工作成果与配置保持原状"},
 			{".local/share/opencode", "OpenCode 会话数据库、快照与工作成果保持原状"},
@@ -111,14 +113,27 @@ var (
 			{"Library/Application Support/Code/User/globalStorage/github.copilot-chat", "Copilot Chat 会话与索引保持原状"},
 			{"Library/Application Support/ChatGPT", "对话与个人资料保持原状"},
 			{"Library/Application Support/orbit", "本应用的恢复清单与运行状态保持原状"},
-			// Ported from tw93/Mole V1.76.0 lib/core/app_protection.sh should_protect_path
+			// Ported from tw93/Mole V1.78.0 lib/core/app_protection.sh should_protect_path
 			{"Library/Application Support/com.apple.wallpaper", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
 			{"Library/Application Support/com.apple.idleassetsd", "当前选用的动态壁纸与屏幕保护资源，清理后系统会重新下载，保持原状"},
 			{"Library/Application Support/Steam/steamapps/common", "Steam 已安装游戏目录保持原状，避免误删游戏文件"},
 			{"Library/Application Support/Steam/steamapps/workshop", "Steam 创意工坊内容保持原状"},
 			{"Library/Accounts", "系统账户资料保持原状"}, {"Library/Mail", "邮件资料保持原状"},
 			{"Library/Calendars", "日历资料保持原状"}, {"Library/Contacts", "通讯录资料保持原状"},
+			{"Library/Suggestions", "系统智能建议与视觉识别数据，清理后会影响系统识别功能，保持原状"},
+			{"Library/Containers/com.apple.mediaanalysisd", "系统视觉分析与识别数据，清理后会影响 Visual Intelligence 与 Siri 识别，保持原状"},
+			{"Library/Caches/SiriEntityCache", "Siri 实体识别缓存，清理后会影响系统识别功能，保持原状"},
+			{"Library/Caches/Homebrew/api", "Homebrew API 与补全索引，清理后会影响终端命令补全，保持原状"},
+			{"Library/Caches/cua-driver", "Cua Driver 运行时状态与通信套接字，保持原状"},
+			{"Library/Caches/docker-secrets-engine", "Docker Secrets Engine 运行时状态与通信套接字，保持原状"},
+			{"Library/Caches/org.zellij-contributors.zellij", "Zellij 会话恢复与插件权限数据，保持原状"},
+			{"Library/Caches/Coursier", "Coursier 安装的 JDK 与 sbt 依赖缓存，清理后会影响 Java 与 Scala 环境，保持原状"},
+			{"Library/Caches/pdm/packages", "PDM 虚拟环境引用的已安装包，清理后会破坏项目环境，保持原状"},
+			{"Library/Caches/pdm/plugins", "PDM 项目插件目录，清理后会破坏项目环境，保持原状"},
+			{"Library/Caches/mbx", "mbx 构建缓存与工具链垫片，清理后会破坏构建环境，保持原状"},
+			{"Library/Caches/Dew/Accounts", "Dew 浏览器账户与登录资料保持原状"},
 			{"Library/Caches/ms-playwright", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
+			{"Library/Caches/ms-playwright-go", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
 			{"Library/Caches/ms-playwright-mcp", "Playwright MCP 浏览器会话与缓存保持原状"},
 			{"Library/Caches/camoufox", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
 			{"Library/Caches/Cypress", "浏览器自动化工具下载的浏览器，清理后测试无法运行，保持原状"},
@@ -188,6 +203,28 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 	if _, _, known := aiModelFile(path, home); known {
 		return Protection{}, false
 	}
+	// Playwright MCP profile roots stay protected; only exact regenerable cache
+	// leaves under mcp-*/Default are evaluated individually by CleanupReason.
+	if _, ok := playwrightMCPCacheProfile(path, home); ok {
+		return Protection{}, false
+	}
+	// Ported from tw93/Mole V1.78.0 lib/core/app_protection.sh should_protect_path:
+	// Visual Intelligence bundles/caches and System Settings shared file lists.
+	if inHome && relWithin(relLower, "library") {
+		if strings.Contains(relLower, "com.apple.visualintelligence") {
+			return Protection{Pattern: path, Reason: "系统视觉识别数据，清理后会影响 Visual Intelligence 功能，保持原状"}, true
+		}
+		const sflRoot = "library/application support/com.apple.sharedfilelist"
+		if relLower == sflRoot || relWithin(sflRoot, relLower) {
+			return Protection{Pattern: filepath.Join(home, "Library/Application Support/com.apple.sharedfilelist"), Descendant: true, Reason: "系统设置的共享文件列表受保护，不能整体移除该目录"}, true
+		}
+		if relWithin(relLower, sflRoot) &&
+			(strings.Contains(relLower, "com.apple.settings") ||
+				strings.Contains(relLower, "com.apple.systemsettings") ||
+				strings.Contains(relLower, "systempreferences")) {
+			return Protection{Pattern: path, Reason: "系统设置的共享文件列表受保护，保持原状"}, true
+		}
+	}
 	// Ported from tw93/Mole V1.72.0 lib/core/app_protection.sh should_protect_path
 	for _, name := range builtinClaudePaths {
 		if inHome {
@@ -253,15 +290,26 @@ func builtinCleanupProtection(path, home string, relax func(rule string) bool) (
 	if inHome || homeUnderPath {
 		for _, spec := range aiVersionSpecs {
 			specLower := fastLowerASCII(spec.root)
-			if inHome {
-				if relLower == specLower || relWithin(specLower, relLower) {
-					root := filepath.Join(home, spec.root)
-					return Protection{Pattern: root, Descendant: relLower != specLower, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
-				}
-			} else {
-				root := filepath.Join(home, spec.root)
-				return Protection{Pattern: root, Descendant: true, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
+			if inHome && relLower != specLower && !relWithin(specLower, relLower) {
+				continue
 			}
+			if relax != nil {
+				relaxed := false
+				for _, rule := range builtinHomeRules {
+					if relWithin(specLower, rule.lowerPath) && relax(rule.path) {
+						relaxed = true
+						break
+					}
+				}
+				if relaxed {
+					continue
+				}
+			}
+			root := filepath.Join(home, spec.root)
+			if inHome {
+				return Protection{Pattern: root, Descendant: relLower != specLower, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
+			}
+			return Protection{Pattern: root, Descendant: true, Reason: "版本库不能整体清理，必须保留当前和回滚版本"}, true
 		}
 	}
 	return Protection{}, false
@@ -390,6 +438,15 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 			return reason
 		}
 	}
+	if reason := s.userCacheSocketReason(path, live); reason != "" {
+		return reason
+	}
+	if reason := relocatedToolHomeReason(path, s.home); reason != "" {
+		return reason
+	}
+	if reason := s.playwrightMCPCacheReason(path, live); reason != "" {
+		return reason
+	}
 	if reason := s.appDataCleanupReason(path, live); reason != "" {
 		return reason
 	}
@@ -406,6 +463,11 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 		return s.claudeVMReason(path, live)
 	}
 	if isAppBundle(path) {
+		info := readBundleInfo(path)
+		name := firstNonEmpty(info.displayName, info.bundleName, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+		if vendor := officialUninstallerVendor(info.identifier, name, path); vendor != "" {
+			return vendor + " 的应用需要使用厂商官方的卸载程序，不处理"
+		}
 		processes, err := s.processSnapshot(live)
 		if err != nil || strings.TrimSpace(processes) == "" {
 			return "无法确认应用是否运行，保持原状"
@@ -516,7 +578,8 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 	}
 	scratch := swiftPMOutputRoot(path)
 	swiftPM := scratch != "" || isSwiftPMScratchRoot(path)
-	if live && !worktree && (swiftPM || isArtifactName(filepath.Base(path)) || hasCacheDirTag(path)) {
+	isArtifact := swiftPM || isArtifactName(filepath.Base(path)) || cacheDirTagProvesBuildOutput(path)
+	if live && !worktree && isArtifact {
 		candidate := artifactCandidate{path: path, name: filepath.Base(path)}
 		guardArtifact(&candidate, time.Now().Add(2*time.Second))
 		if candidate.protect != "" {
@@ -525,8 +588,11 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 		if swiftPM && candidate.unverified != "" {
 			return candidate.unverified
 		}
+		if reason := s.launchAgentArtifactReason(path); reason != "" {
+			return reason
+		}
 	}
-	if derived := inDerivedData(path); derived || swiftPM || isArtifactName(filepath.Base(path)) || hasCacheDirTag(path) {
+	if derived := inDerivedData(path); derived || isArtifact {
 		builders, err := s.builderSnapshot(live)
 		if err != nil {
 			return "无法确认构建工具闲置，保持原状"
@@ -557,6 +623,165 @@ func (s *Scanner) cleanupReasonAs(raw string, live bool, relax func(rule string)
 	return ""
 }
 
+// Ported from tw93/Mole V1.77.0 lib/clean/user.sh _user_cache_holds_socket
+// A ~/Library/Caches entry holding a shallow UNIX domain socket belongs to a
+// live daemon (e.g. Docker Secrets Engine, cua-driver) and must not be moved.
+func (s *Scanner) userCacheSocketReason(path string, live bool) string {
+	cachesRoot := filepath.Join(s.home, "Library/Caches")
+	if !withinPath(path, cachesRoot) || strings.EqualFold(path, cachesRoot) {
+		return ""
+	}
+	held, err := dirHoldsShallowSocket(path, 2)
+	if held {
+		return "目录包含活跃的本地通信套接字，保持原状"
+	}
+	if err != nil && live {
+		return "无法确认缓存目录是否包含活跃套接字，保持原状"
+	}
+	return ""
+}
+
+func dirHoldsShallowSocket(root string, maxDepth int) (bool, error) {
+	info, err := os.Lstat(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if info.Mode()&os.ModeSocket != 0 {
+		return true, nil
+	}
+	if !info.IsDir() || maxDepth <= 0 {
+		return false, nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	for _, entry := range entries {
+		mode := entry.Type()
+		if mode&os.ModeSocket != 0 {
+			return true, nil
+		}
+		if mode&os.ModeSymlink != 0 {
+			continue
+		}
+		if mode.IsDir() && maxDepth > 1 {
+			held, err := dirHoldsShallowSocket(filepath.Join(root, entry.Name()), maxDepth-1)
+			if err != nil || held {
+				return held, err
+			}
+		}
+	}
+	return false, nil
+}
+
+// Ported from tw93/Mole V1.76.0 lib/clean/user.sh _user_cache_overlaps_relocated_tool_home
+// Keep user cache sweeps from removing CARGO_HOME or RUSTUP_HOME when a user
+// relocated them under ~/Library/Caches.
+func relocatedToolHomeReason(path, home string) string {
+	cachesRoot := filepath.Join(home, "Library/Caches")
+	if !withinPath(path, cachesRoot) || strings.EqualFold(path, cachesRoot) {
+		return ""
+	}
+	pathResolved, _ := filepath.EvalSymlinks(path)
+	for _, envName := range []string{"CARGO_HOME", "RUSTUP_HOME"} {
+		val := strings.TrimSpace(os.Getenv(envName))
+		if val == "" {
+			continue
+		}
+		if strings.HasPrefix(val, "~/") {
+			val = filepath.Join(home, val[2:])
+		}
+		if !filepath.IsAbs(val) {
+			continue
+		}
+		cleaned := filepath.Clean(val)
+		if withinPath(path, cleaned) || withinPath(cleaned, path) {
+			return envName + " 指向当前目录，为保护工具链与已安装依赖保持原状"
+		}
+		if resolved, err := filepath.EvalSymlinks(cleaned); err == nil && resolved != "" {
+			target := pathResolved
+			if target == "" {
+				target = path
+			}
+			if withinPath(target, resolved) || withinPath(resolved, target) {
+				return envName + " 指向当前目录，为保护工具链与已安装依赖保持原状"
+			}
+		}
+	}
+	return ""
+}
+
+var playwrightMCPCacheLeaves = map[string]bool{
+	"cache": true, "code cache": true, "gpucache": true,
+	"dawngraphitecache": true, "dawnwebgpucache": true,
+}
+
+// playwrightMCPCacheProfile reports whether path is one of the 5 regenerable
+// cache leaves under ~/Library/Caches/ms-playwright-mcp/mcp-*/Default/<leaf>.
+// Ported from tw93/Mole V1.76.0 lib/clean/dev.sh clean_playwright_mcp_caches
+func playwrightMCPCacheProfile(path, home string) (string, bool) {
+	if home == "" {
+		return "", false
+	}
+	mcpRoot := filepath.Join(home, "Library/Caches/ms-playwright-mcp")
+	if !withinPath(path, mcpRoot) || len(path) <= len(mcpRoot)+1 {
+		return "", false
+	}
+	rel := filepath.ToSlash(path[len(mcpRoot)+1:])
+	parts := strings.Split(rel, "/")
+	if len(parts) != 3 {
+		return "", false
+	}
+	if !strings.HasPrefix(strings.ToLower(parts[0]), "mcp-") || !strings.EqualFold(parts[1], "Default") {
+		return "", false
+	}
+	if !playwrightMCPCacheLeaves[strings.ToLower(parts[2])] {
+		return "", false
+	}
+	return filepath.Join(mcpRoot, parts[0]), true
+}
+
+func (s *Scanner) playwrightMCPCacheReason(path string, live bool) string {
+	profile, ok := playwrightMCPCacheProfile(path, s.home)
+	if !ok {
+		return ""
+	}
+	mcpRoot := filepath.Join(s.home, "Library/Caches/ms-playwright-mcp")
+	for _, node := range []string{mcpRoot, profile, filepath.Join(profile, "Default"), path} {
+		info, err := os.Lstat(node)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return ""
+			}
+			return "无法核验 Playwright MCP 缓存边界，保持原状"
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "Playwright MCP 缓存路径经过符号链接，保持原状"
+		}
+	}
+	if appSupportInUse(profile) {
+		return "Playwright MCP 浏览器会话正在运行，暂缓清理"
+	}
+	if running, known := s.userDataDirRunning(profile, live); !known {
+		return "无法确认 Playwright MCP 浏览器会话是否闲置，保持原状"
+	} else if running {
+		return "Playwright MCP 浏览器会话正在运行，暂缓清理"
+	}
+	if live {
+		open, err := s.aiHandleOpen(path, true)
+		if err != nil || open {
+			return "Playwright MCP 缓存仍被进程打开或状态未知，保持原状"
+		}
+	}
+	return ""
+}
+
 // Ported from tw93/Mole V1.72.0 lib/uninstall/batch.sh _uninstall_container_holds_system_protected_entry
 // A SIP-protected container in the Trash can prevent every later Empty Trash.
 func (s *Scanner) probeContainerSystemProtection(path string) string {
@@ -576,6 +801,85 @@ func (s *Scanner) probeContainerSystemProtection(path string) string {
 	return ""
 }
 
+func (s *Scanner) processArgsSnapshot(live bool) (string, error) {
+	if s.processProbe != nil {
+		return s.processProbe()
+	}
+	if live || s.processTTL <= 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-axo", "args=").Output()
+		return string(out), err
+	}
+	s.psArgsMu.Lock()
+	defer s.psArgsMu.Unlock()
+	if s.psArgsAt.IsZero() || time.Since(s.psArgsAt) > s.processTTL {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-axo", "args=").Output()
+		if err != nil {
+			return string(out), err
+		}
+		s.psArgsOutput, s.psArgsAt = string(out), time.Now()
+	}
+	return s.psArgsOutput, nil
+}
+
+// userDataDirRunning checks full process command lines for --user-data-dir=<dir>
+// at a token boundary, matching Mole's fallback for Electron/Playwright apps
+// that do not maintain a SingletonLock file.
+// Ported from tw93/Mole V1.77.0 lib/clean/user.sh app_support_dir_in_use
+func (s *Scanner) userDataDirRunning(dir string, live bool) (running, known bool) {
+	argsOut, err := s.processArgsSnapshot(live)
+	if err != nil || strings.TrimSpace(argsOut) == "" {
+		return false, false
+	}
+	needle := "--user-data-dir=" + filepath.Clean(dir)
+	needleLower := strings.ToLower(needle)
+	for _, line := range strings.Split(argsOut, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		for offset := 0; offset < len(lower); {
+			idx := strings.Index(lower[offset:], needleLower)
+			if idx < 0 {
+				break
+			}
+			end := offset + idx + len(needleLower)
+			for end < len(lower) && lower[end] == '/' {
+				end++
+			}
+			if end == len(lower) || lower[end] == ' ' || lower[end] == '\t' || lower[end] == '"' || lower[end] == '\'' {
+				return true, true
+			}
+			offset += idx + len(needleLower)
+		}
+	}
+	return false, true
+}
+
+func lsofStderrBenign(stderr []byte) bool {
+	trimmed := strings.TrimSpace(string(stderr))
+	if trimmed == "" {
+		return true
+	}
+	for _, line := range strings.Split(trimmed, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		// Only ignore macOS unreachable unrelated mount warnings; any permission
+		// denied, opendir failure, or status error on the target fails closed.
+		if strings.HasPrefix(line, "lsof: WARNING: can't stat()") || strings.HasPrefix(line, "Output information may be incomplete.") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (s *Scanner) aiVersionHasOpenHandle(path string) (bool, error) {
 	if s.handleProbe != nil {
 		return s.handleProbe(path)
@@ -588,11 +892,12 @@ func (s *Scanner) aiVersionHasOpenHandle(path string) (bool, error) {
 	} else {
 		args = append(args, "--", path)
 	}
-	output, err := exec.CommandContext(ctx, "/usr/sbin/lsof", args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", args...)
+	output, err := cmd.Output()
 	if err == nil {
 		return len(output) > 0, nil
 	}
-	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 && len(output) == 0 {
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 && len(output) == 0 && lsofStderrBenign(exit.Stderr) {
 		return false, nil
 	}
 	return true, err

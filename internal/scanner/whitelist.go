@@ -15,9 +15,16 @@ import (
 // deletion from `mo` into its own trash implementation, so it has to enforce
 // the same protections itself or a whitelisted path would be deleted anyway.
 
-// finderMetadataSentinel stands for "never touch .DS_Store files". mole stores
-// it as a bare word rather than a path, see FINDER_METADATA_SENTINEL.
-const finderMetadataSentinel = "FINDER_METADATA"
+// finderMetadataSentinel and dsStoreSentinel are bare-word instructions mole
+// stores in the shared whitelist file rather than filesystem paths.
+const (
+	finderMetadataSentinel = "FINDER_METADATA"
+	dsStoreSentinel        = "DS_STORE"
+)
+
+func isWhitelistSentinel(entry string) bool {
+	return entry == finderMetadataSentinel || entry == dsStoreSentinel
+}
 
 // protectedWhitelistRoots are rejected with "Protected system path".
 var protectedWhitelistRoots = []string{
@@ -26,8 +33,9 @@ var protectedWhitelistRoots = []string{
 
 // whitelistDefaultPatterns mirrors DEFAULT_WHITELIST_PATTERNS: protections that
 // apply while the user has no whitelist file of their own.
+// Ported from tw93/Mole V1.77.0 lib/core/base.sh DEFAULT_WHITELIST_PATTERNS
 var whitelistDefaultPatterns = []string{
-	"~/Library/Caches/ms-playwright*",
+	"~/Library/Caches/ms-playwright",
 	"~/.gradle/caches/*",
 	"~/.gradle/daemon/*",
 	"~/.ollama/models/*",
@@ -37,6 +45,7 @@ var whitelistDefaultPatterns = []string{
 	"~/Library/Caches/JetBrains*",
 	"~/Library/Caches/com.jetbrains.toolbox*",
 	"~/Library/Caches/tealdeer/tldr-pages",
+	"~/Library/Caches/tlrc",
 	"~/Library/Application Support/JetBrains*",
 	"~/Library/Caches/com.apple.finder",
 	"~/Library/Mobile Documents*",
@@ -46,6 +55,7 @@ var whitelistDefaultPatterns = []string{
 // whitelistSafetyPatterns mirrors SAFETY_WHITELIST_PATTERNS: merged into every
 // whitelist because removing these breaks macOS itself rather than costing a
 // rebuild.
+// Ported from tw93/Mole V1.76.0 lib/core/base.sh SAFETY_WHITELIST_PATTERNS
 var whitelistSafetyPatterns = []string{
 	finderMetadataSentinel,
 	"~/Library/Caches/com.apple.FontRegistry*",
@@ -53,6 +63,8 @@ var whitelistSafetyPatterns = []string{
 	"~/Library/Caches/com.apple.Spotlight*",
 	"~/Library/Caches/CloudKit*",
 	"~/Library/Caches/pypoetry/virtualenvs*",
+	"~/Library/Caches/pdm/packages*",
+	"~/Library/Caches/pdm/plugins*",
 }
 
 // WhitelistPath is the file mole and this app share.
@@ -64,6 +76,9 @@ type whitelistEntry struct {
 	raw        string
 	normalized string
 	hasGlob    bool
+	hasClass   bool
+	segments   []string
+	foldedSegs []string
 }
 
 // Whitelist is the set of protection patterns in effect, plus whatever mole
@@ -77,38 +92,57 @@ type Whitelist struct {
 	compiledLen int
 }
 
+func compileWhitelistEntry(pattern string) whitelistEntry {
+	cleaned := cleanWhitelistPath(pattern)
+	hasGlob := strings.ContainsAny(cleaned, "*?[\\")
+	hasClass := strings.ContainsRune(cleaned, '[')
+	entry := whitelistEntry{
+		raw:        pattern,
+		normalized: foldWhitelistPath(cleaned),
+		hasGlob:    hasGlob,
+		hasClass:   hasClass,
+	}
+	if hasGlob {
+		entry.segments = splitWhitelistSegments(cleaned)
+		entry.foldedSegs = make([]string, len(entry.segments))
+		for i, seg := range entry.segments {
+			if strings.ContainsRune(seg, '[') {
+				entry.foldedSegs[i] = seg
+			} else {
+				entry.foldedSegs[i] = foldWhitelistPath(seg)
+			}
+		}
+	}
+	return entry
+}
+
 func compileWhitelistEntries(patterns []string) []whitelistEntry {
 	out := make([]whitelistEntry, 0, len(patterns))
 	for _, pattern := range patterns {
-		if pattern == finderMetadataSentinel {
+		if isWhitelistSentinel(pattern) {
 			continue
 		}
-		norm := normalizeWhitelistTarget(pattern)
-		out = append(out, whitelistEntry{
-			raw:        pattern,
-			normalized: norm,
-			hasGlob:    strings.ContainsAny(norm, "*?["),
-		})
+		out = append(out, compileWhitelistEntry(pattern))
 	}
 	return out
 }
 
-// ProtectsFinderMetadata reports whether .DS_Store cleanup must be skipped.
+// ProtectsFinderMetadata reports whether Finder metadata / .DS_Store cleanup must be skipped.
 func (w Whitelist) ProtectsFinderMetadata() bool {
 	for _, pattern := range w.Patterns {
-		if pattern == finderMetadataSentinel {
+		if isWhitelistSentinel(pattern) {
 			return true
 		}
 	}
 	return false
 }
 
-// UserspacePatterns is the list to show in the UI: the sentinel is an
-// instruction, not a path, so it is reported separately.
+// UserspacePatterns is the list to show in the UI: sentinels are instructions,
+// not paths, so they are reported separately.
 func (w Whitelist) UserspacePatterns() []string {
 	out := make([]string, 0, len(w.Patterns))
 	for _, pattern := range w.Patterns {
-		if pattern == finderMetadataSentinel {
+		if isWhitelistSentinel(pattern) {
 			continue
 		}
 		out = append(out, pattern)
@@ -182,7 +216,7 @@ func normalizeWhitelistEntry(line, home string) (pattern, warning string, ok boo
 	if strings.Contains(line, "..") {
 		return "", "路径不能包含 ..：" + line, false
 	}
-	if line != finderMetadataSentinel {
+	if !isWhitelistSentinel(line) {
 		if strings.ContainsFunc(line, isControlRune) {
 			return "", "路径格式无效：" + line, false
 		}
@@ -198,6 +232,13 @@ func normalizeWhitelistEntry(line, home string) (pattern, warning string, ok boo
 	}
 	if isProtectedWhitelistRoot(line) {
 		return "", "受保护的系统路径：" + line, false
+	}
+	// Ported from tw93/Mole V1.76.0 lib/core/base.sh: narrow legacy default
+	// ms-playwright* consistently across load, add, and remove so idle
+	// ms-playwright-mcp cache leaves remain reachable while ms-playwright-go
+	// and ms-playwright-mcp stay protected by safety.go.
+	if home != "" && strings.EqualFold(line, filepath.Join(home, "Library/Caches/ms-playwright*")) {
+		line = filepath.Join(home, "Library/Caches/ms-playwright")
 	}
 	return line, "", true
 }
@@ -255,6 +296,7 @@ type Protection struct {
 // Protection reports whether path is covered by a pattern and how. Callers that
 // delete need this distinction: "protected because a child is" means the folder
 // must be cleaned by contents rather than moved as a whole.
+// Ported from tw93/Mole V1.77.0 lib/core/app_protection.sh is_path_whitelisted
 func (w Whitelist) Protection(path string) (Protection, bool) {
 	if w.LoadError != "" {
 		return Protection{Reason: w.LoadError}, true
@@ -262,43 +304,54 @@ func (w Whitelist) Protection(path string) (Protection, bool) {
 	if path == "" {
 		return Protection{}, false
 	}
-	target := normalizeWhitelistTarget(path)
+	exactTarget := cleanWhitelistPath(path)
+	foldedTarget := foldWhitelistPath(exactTarget)
+	var exactSegs, foldedSegs []string
 	descendant := Protection{}
-	if len(w.compiled) > 0 && len(w.Patterns) == w.compiledLen && len(w.Patterns) > 0 && &w.Patterns[0] == w.compiledPtr {
-		for _, entry := range w.compiled {
+	checkEntry := func(entry whitelistEntry) (Protection, bool) {
+		if !entry.hasGlob {
 			candidate := entry.normalized
-			if target == candidate || (entry.hasGlob && matchMoleGlob(candidate, target)) {
+			if foldedTarget == candidate {
 				return Protection{Pattern: entry.raw}, true
 			}
-			if len(candidate) > len(target) && candidate[len(target)] == '/' && strings.HasPrefix(candidate, target) {
+			if len(candidate) > len(foldedTarget) && candidate[len(foldedTarget)] == '/' && strings.HasPrefix(candidate, foldedTarget) {
 				if !descendant.Descendant {
 					descendant = Protection{Pattern: entry.raw, Descendant: true}
 				}
+				return Protection{}, false
 			}
-			if !entry.hasGlob && len(target) > len(candidate) && target[len(candidate)] == '/' && strings.HasPrefix(target, candidate) {
+			if len(foldedTarget) > len(candidate) && foldedTarget[len(candidate)] == '/' && strings.HasPrefix(foldedTarget, candidate) {
 				return Protection{Pattern: entry.raw}, true
+			}
+			return Protection{}, false
+		}
+		if exactSegs == nil {
+			exactSegs = splitWhitelistSegments(exactTarget)
+			foldedSegs = splitWhitelistSegments(foldedTarget)
+		}
+		match, isAncestor := matchWhitelistSegments(entry.foldedSegs, exactSegs, foldedSegs)
+		if match {
+			return Protection{Pattern: entry.raw}, true
+		}
+		if isAncestor && !descendant.Descendant {
+			descendant = Protection{Pattern: entry.raw, Descendant: true}
+		}
+		return Protection{}, false
+	}
+	if len(w.compiled) > 0 && len(w.Patterns) == w.compiledLen && len(w.Patterns) > 0 && &w.Patterns[0] == w.compiledPtr {
+		for _, entry := range w.compiled {
+			if p, ok := checkEntry(entry); ok {
+				return p, true
 			}
 		}
 		return descendant, descendant.Descendant
 	}
 	for _, pattern := range w.Patterns {
-		if pattern == finderMetadataSentinel {
+		if isWhitelistSentinel(pattern) {
 			continue
 		}
-		candidate := normalizeWhitelistTarget(pattern)
-		hasGlob := strings.ContainsAny(candidate, "*?[")
-		if target == candidate || (hasGlob && matchMoleGlob(candidate, target)) {
-			return Protection{Pattern: pattern}, true
-		}
-		// The target is a parent of a protected path: it may not be moved
-		// whole, because that would take the protected child with it.
-		if len(candidate) > len(target) && candidate[len(target)] == '/' && strings.HasPrefix(candidate, target) {
-			if !descendant.Descendant {
-				descendant = Protection{Pattern: pattern, Descendant: true}
-			}
-		}
-		if !hasGlob && len(target) > len(candidate) && target[len(candidate)] == '/' && strings.HasPrefix(target, candidate) {
-			return Protection{Pattern: pattern}, true
+		if p, ok := checkEntry(compileWhitelistEntry(pattern)); ok {
+			return p, true
 		}
 	}
 	return descendant, descendant.Descendant
@@ -306,14 +359,13 @@ func (w Whitelist) Protection(path string) (Protection, bool) {
 
 // Protects reports whether path is covered by one of the patterns. It follows
 // mole: exact match, glob match, a path that is the parent of a pattern, and a
-// path under a pattern that has no glob.
+// path under a pattern (including glob patterns).
 func (w Whitelist) Protects(path string) bool {
 	_, protected := w.Protection(path)
 	return protected
 }
 
-// normalizeWhitelistTarget also folds case on macOS so APFS aliases cannot bypass protection.
-func normalizeWhitelistTarget(path string) string {
+func cleanWhitelistPath(path string) string {
 	for strings.Contains(path, "//") {
 		path = strings.ReplaceAll(path, "//", "/")
 	}
@@ -323,23 +375,98 @@ func normalizeWhitelistTarget(path string) string {
 			path = "/"
 		}
 	}
+	return path
+}
+
+// foldWhitelistPath folds case on macOS so APFS aliases cannot bypass
+// protection; character-class segments are kept exact separately.
+func foldWhitelistPath(path string) string {
 	if runtime.GOOS == "darwin" {
-		// Fast path: avoid allocating if already lowercase ASCII.
-		for i := 0; i < len(path); i++ {
-			c := path[i]
-			if (c >= 'A' && c <= 'Z') || c >= 0x80 {
-				return strings.ToLower(path)
-			}
-		}
+		return fastLowerASCII(path)
 	}
 	return path
 }
 
-// matchMoleGlob matches name against a shell-style pattern where * also matches
-// slashes, which is what bash's [[ $name == $pattern ]] does in mole.
-// Iterative two-pointer matching guarantees O(len(pattern)*len(name)) worst-case
-// time and zero heap allocations.
-func matchMoleGlob(pattern, name string) bool {
+// normalizeWhitelistTarget also folds case on macOS so APFS aliases cannot bypass protection.
+func normalizeWhitelistTarget(path string) string {
+	return foldWhitelistPath(cleanWhitelistPath(path))
+}
+
+func splitWhitelistSegments(path string) []string {
+	trimmed := strings.TrimPrefix(path, "/")
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, "/")
+}
+
+// matchWhitelistSegments matches a segmented glob pattern against a target path.
+// direct=true means target matches pattern itself or lies beneath a matched path.
+// ancestor=true means target is an ancestor of a path that pattern could match.
+func matchWhitelistSegments(patSegs, exactTarget, foldedTarget []string) (direct, ancestor bool) {
+	if len(patSegs) == 0 {
+		return len(exactTarget) == 0, false
+	}
+	if len(exactTarget) == 0 {
+		return false, true
+	}
+	// Iterative DP over pattern segment index pi (0..P) and target segment index ti (0..T).
+	P, T := len(patSegs), len(exactTarget)
+	dp := make([]bool, P+1)
+	dp[0] = true
+	// Leading ** can consume zero target segments.
+	for pi := 0; pi < P && patSegs[pi] == "**"; pi++ {
+		dp[pi+1] = true
+	}
+	for ti := 0; ti < T; ti++ {
+		next := make([]bool, P+1)
+		for pi := 0; pi < P; pi++ {
+			if !dp[pi] {
+				continue
+			}
+			seg := patSegs[pi]
+			if seg == "**" {
+				// ** consumes current target segment (stay on pi) or completes at pi+1.
+				next[pi] = true
+				next[pi+1] = true
+				continue
+			}
+			targetSeg := foldedTarget[ti]
+			if strings.ContainsRune(seg, '[') {
+				targetSeg = exactTarget[ti]
+			}
+			if matchMoleGlobSegment(seg, targetSeg) {
+				next[pi+1] = true
+			}
+		}
+		// Propagate zero-segment ** transitions in next.
+		for pi := 0; pi < P; pi++ {
+			if next[pi] && patSegs[pi] == "**" {
+				next[pi+1] = true
+			}
+		}
+		if next[P] {
+			// Matched full pattern at target prefix exactTarget[:ti+1]; either exact or descendant.
+			return true, false
+		}
+		dp = next
+	}
+	if dp[P] {
+		return true, false
+	}
+	// If any prefix state pi < P is reachable after consuming all target segments,
+	// target is an ancestor of paths matched by the remaining pattern segments.
+	for pi := 0; pi < P; pi++ {
+		if dp[pi] {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// matchMoleGlobSegment matches one path segment against a shell-style pattern
+// with *, ?, [...] and backslash escapes. Does not cross '/'.
+func matchMoleGlobSegment(pattern, name string) bool {
 	pi, ni := 0, 0
 	starIdx, matchIdx := -1, 0
 	for ni < len(name) {
@@ -354,10 +481,22 @@ func matchMoleGlob(pattern, name string) bool {
 				pi++
 				ni++
 				continue
+			case '\\':
+				if pi+1 < len(pattern) {
+					if pattern[pi+1] == name[ni] {
+						pi += 2
+						ni++
+						continue
+					}
+				} else if name[ni] == '\\' {
+					pi++
+					ni++
+					continue
+				}
 			case '[':
-				if closing := strings.IndexByte(pattern[pi+1:], ']'); closing >= 0 {
-					if matchGlobClass(pattern[pi+1:pi+1+closing], name[ni]) {
-						pi += closing + 2
+				if closing := findGlobClassEnd(pattern, pi+1); closing >= 0 {
+					if matchGlobClass(pattern[pi+1:closing], name[ni]) {
+						pi = closing + 1
 						ni++
 						continue
 					}
@@ -388,6 +527,32 @@ func matchMoleGlob(pattern, name string) bool {
 	return pi == len(pattern)
 }
 
+func findGlobClassEnd(pattern string, start int) int {
+	i := start
+	if i < len(pattern) && (pattern[i] == '!' || pattern[i] == '^') {
+		i++
+	}
+	if i < len(pattern) && pattern[i] == ']' {
+		i++
+	}
+	for ; i < len(pattern); i++ {
+		if pattern[i] == '\\' && i+1 < len(pattern) {
+			i++
+			continue
+		}
+		if pattern[i] == ']' {
+			return i
+		}
+	}
+	return -1
+}
+
+// matchMoleGlob keeps backwards compatibility for any internal caller matching
+// flat strings against shell globs.
+func matchMoleGlob(pattern, name string) bool {
+	return matchMoleGlobSegment(pattern, name)
+}
+
 // matchGlobClass matches one byte against a [..] character class.
 func matchGlobClass(class string, value byte) bool {
 	negated := false
@@ -397,14 +562,25 @@ func matchGlobClass(class string, value byte) bool {
 	}
 	matched := false
 	for i := 0; i < len(class); i++ {
+		ch := class[i]
+		if ch == '\\' && i+1 < len(class) {
+			i++
+			ch = class[i]
+		}
 		if i+2 < len(class) && class[i+1] == '-' {
-			if value >= class[i] && value <= class[i+2] {
+			end := class[i+2]
+			next := i + 2
+			if end == '\\' && i+3 < len(class) {
+				end = class[i+3]
+				next = i + 3
+			}
+			if value >= ch && value <= end {
 				matched = true
 			}
-			i += 2
+			i = next
 			continue
 		}
-		if class[i] == value {
+		if ch == value {
 			matched = true
 		}
 	}

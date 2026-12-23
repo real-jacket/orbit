@@ -326,7 +326,7 @@ func TestWorktreeTaggedCacheGuardsContentAddedAfterScan(t *testing.T) {
 	s := newTestScanner(t)
 	_, tree := worktreeProject(t, s)
 	cache := fixtureDir(t, tree, "scratch-cache", 21_000_000)
-	writeFile(t, filepath.Join(cache, "CACHEDIR.TAG"), cacheDirTagSig)
+	writeFile(t, filepath.Join(cache, "CACHEDIR.TAG"), cacheDirTagSig+"\n# This file is a cache directory tag created by cargo.\n")
 	age(t, cache, 83)
 	offered := false
 	for _, row := range s.scanAIWorktrees() {

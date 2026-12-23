@@ -164,7 +164,7 @@ var officialUninstallerRules = []struct {
 	{"AVG", []string{"com.avg.hub"}, []string{"avgantivirus", "avg antivirus"}},
 	{"Malwarebytes", []string{"com.malwarebytes.mbam"}, nil},
 	{"TeamViewer", []string{"com.teamviewer."}, nil},
-	{"Bitdefender", []string{"com.bitdefender.antivirusformac"}, nil},
+	{"Bitdefender", []string{"com.bitdefender.antivirusformac", "com.bitdefender.vpn"}, nil},
 	{"Intego", []string{"com.intego.virusbarrier.", "com.intego.virusbarrier-", "com.intego.app.netbarrier"}, nil},
 	{"Kaspersky", []string{"com.kaspersky.kav"}, nil},
 	{"Norton", []string{"com.symantec.nfm"}, nil},
@@ -226,9 +226,6 @@ func (s *Scanner) slimSkipReason(app, name string, tools slimTools, rosetta map[
 	if syscall.Access(filepath.Dir(app), 2) != nil {
 		return "所在文件夹没有写入权限，不处理", ""
 	}
-	if hasForeignFile(app) {
-		return "应用内有其他用户的文件，不处理", ""
-	}
 	bundleID := readBundleInfo(app).identifier
 	if bundleID == "" {
 		return "没有 Bundle ID，不处理", ""
@@ -244,6 +241,9 @@ func (s *Scanner) slimSkipReason(app, name string, tools slimTools, rosetta map[
 	}
 	if running, _ := appRunning(procs, app); running {
 		return "应用正在运行", fmt.Sprintf("退出 %s 后重新扫描即可瘦身", name)
+	}
+	if hasForeignFile(app) {
+		return "应用内有其他用户的文件，不处理", ""
 	}
 	return "", ""
 }

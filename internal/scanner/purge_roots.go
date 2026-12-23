@@ -149,6 +149,14 @@ func (s *Scanner) loadPurgeRoots() (PurgeRoots, string, bool) {
 	roots := s.parsePurgeRoots(content)
 	if !roots.Custom {
 		roots = s.parsePurgeRoots(strings.Join(defaultPurgeRoots, "\n"))
+		filtered := make([]string, 0, len(roots.Paths))
+		for _, p := range roots.Paths {
+			if pathInHomeCloudOrSync(p, s.home) {
+				continue
+			}
+			filtered = append(filtered, p)
+		}
+		roots.Paths = filtered
 		roots.Custom = false
 	}
 	for _, path := range roots.Paths {
@@ -281,9 +289,57 @@ var purgeSuggestSkip = map[string]bool{
 	"Desktop": true, "Documents": true, "Downloads": true,
 }
 
+// Ported from tw93/Mole V1.77.0 lib/clean/project.sh mole_is_home_sync_folder_name
+var homeSyncFolderNames = []string{
+	"dropbox", "onedrive", "google drive", "my drive", "box", "mega",
+	"nutstore", "坚果云", "nextcloud", "pclouddrive",
+}
+
+func isHomeSyncFolderName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, syncName := range homeSyncFolderNames {
+		if lower == syncName || strings.HasPrefix(lower, syncName+" ") || strings.HasPrefix(lower, syncName+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// pathInHomeCloudOrSync reports whether path (or its physical symlink target)
+// lies inside CloudStorage, iCloud Mobile Documents, or a home-root cloud sync folder.
+func pathInHomeCloudOrSync(path, home string) bool {
+	if home == "" || home == "/" {
+		return false
+	}
+	check := func(candidate, h string) bool {
+		if candidate == "" || h == "" || !withinPath(candidate, h) || len(candidate) <= len(h)+1 {
+			return false
+		}
+		rel := candidate[len(h)+1:]
+		relLower := strings.ToLower(filepath.ToSlash(rel))
+		if relWithin(relLower, "library/cloudstorage") || relWithin(relLower, "library/mobile documents") {
+			return true
+		}
+		top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
+		return isHomeSyncFolderName(top)
+	}
+	if check(filepath.Clean(path), home) {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved == "" {
+		return false
+	}
+	physHome, err := filepath.EvalSymlinks(home)
+	if err != nil || physHome == "" {
+		physHome = home
+	}
+	return check(resolved, home) || check(resolved, physHome)
+}
+
 // suggestedPurgeRoots lists the direct children of home that hold a project
 // (an indicator file at most two levels down) and are not scanned yet.
-// Ported from tw93/Mole V1.70.0 lib/clean/project.sh discover_project_dirs is_project_container
+// Ported from tw93/Mole V1.77.0 lib/clean/project.sh discover_project_dirs is_project_container
 func (s *Scanner) suggestedPurgeRoots(current []string) []string {
 	suggested := []string{}
 	if s.home == "" || s.home == "/" {
@@ -294,11 +350,11 @@ func (s *Scanner) suggestedPurgeRoots(current []string) []string {
 		if len(suggested) >= maxSuggestedPurgeRoots || time.Now().After(deadline) {
 			break
 		}
-		if !entry.isDir || isHidden(entry.name) || purgeSuggestSkip[entry.name] || artifactKinds[entry.name] != "" || isBundleDir(entry.name) {
+		if !entry.isDir || isHidden(entry.name) || purgeSuggestSkip[entry.name] || isHomeSyncFolderName(entry.name) || artifactKinds[entry.name] != "" || isBundleDir(entry.name) {
 			continue
 		}
 		path, reason := s.normalizeBuildScanRoot(filepath.Join(s.home, entry.name))
-		if reason != "" || !withinPath(path, s.home) {
+		if reason != "" || !withinPath(path, s.home) || pathInHomeCloudOrSync(path, s.home) {
 			continue
 		}
 		covered := false

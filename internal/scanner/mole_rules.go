@@ -150,7 +150,7 @@ func chromiumRules() []moleRule {
 			}
 			rules = append(rules, sf(v.name, "crash", base+"Crashpad/completed").by(v.owners...))
 			rules = append(rules, rv("Service Worker 的缓存存储可能保存网页的离线内容，清理后相关网页需要重新下载，请确认",
-				base+"*/Service Worker/CacheStorage").by(v.owners...))
+				base+"*/Service Worker/CacheStorage").by(v.owners...).found(serviceWorkerCacheHits(base)))
 			if v.models {
 				rules = append(rules, sf(v.name, "model", base+"OptGuideOnDeviceModel", base+"OptGuideOnDeviceClassifierModel",
 					base+"optimization_guide_model_store").by(v.owners...))
@@ -187,29 +187,42 @@ var moleGroups = append([]moleGroup{
 		id: "dev_tools", category: "开发缓存", name: "开发工具缓存与临时文件",
 		impact:  "编译器、包管理器和开发工具的下载与中间缓存，可以重新下载或重新生成；用途不明确的内容由你确认。",
 		rebuild: "下次使用对应工具时重新生成",
-		// Ported from tw93/Mole V1.70.0 lib/clean/dev.sh (the clean_dev_* functions: language toolchains, build tools, containers, mobile SDKs)
+		// Ported from tw93/Mole V1.77.0 lib/clean/dev.sh (the clean_dev_* functions: language toolchains, build tools, containers, mobile SDKs)
 		rules: join(
 			tools("cache",
-				"TypeScript", ".cache/typescript", "Vite", ".cache/vite", "webpack", ".cache/webpack", "ESLint", ".cache/eslint",
+				"Vite", ".cache/vite", "webpack", ".cache/webpack", "ESLint", ".cache/eslint",
 				"Prettier", ".cache/prettier", "Ruff", ".cache/ruff", "mypy", ".cache/mypy", "Poetry", ".cache/poetry",
 				"SwiftPM", ".cache/swift-package-manager", "Bazel", ".cache/bazel", "Zig", ".cache/zig",
 				"Terraform", ".cache/terraform", "GitLab Runner", ".cache/gitlab-runner", "OpenCode", ".cache/opencode",
 				"pre-commit", ".cache/pre-commit", "curl", ".cache/curl", "wget", ".cache/wget", "Kaku", ".cache/kaku",
-				"Corepack", ".cache/node/corepack", "Turborepo", ".turbo/cache", "Vite", ".vite/cache",
+				"Turborepo", ".turbo/cache", "Vite", ".vite/cache",
 				"Parcel", ".parcel-cache", "pytest", ".pytest_cache", "RubyGems", ".gem/specs",
-				"Docker Buildx", ".docker/buildx/cache", "kubectl", ".kube/cache", "Android", ".android/build-cache",
-				"Android", ".android/cache", "Grafana", ".grafana/cache", "GitHub CLI", ".github/cache",
-				"CircleCI", ".circleci/cache", "SonarScanner", ".sonar", "Oh My Zsh", ".oh-my-zsh/cache",
+				"Docker Buildx", ".docker/buildx/cache",
+				"kubectl", ".kube/cache/discovery", "kubectl", ".kube/cache/http",
+				"Android", ".android/build-cache", "Android", ".android/cache",
+				"Grafana", ".grafana/cache", "GitHub CLI", ".github/cache",
+				"CircleCI", ".circleci/cache", "SonarScanner", ".sonar/cache",
+				"PDM", "Library/Caches/pdm/hashes", "PDM", "Library/Caches/pdm/http",
+				"PDM", "Library/Caches/pdm/wheels", "PDM", "Library/Caches/pdm/metadata",
 				"VirtualBox", "VirtualBox VMs/.cache",
 				"Expo Go", ".expo/expo-go", "Expo", ".expo/android-apk-cache", "Expo", ".expo/ios-simulator-app-cache",
 				"Expo", ".expo/native-modules-cache", "Expo", ".expo/schema-cache", "Expo", ".expo/template-cache",
 				"Expo", ".expo/versions-cache"),
+			[]moleRule{
+				sf("TypeScript", "cache", ".cache/typescript").by("Visual Studio Code", "Code", "Code - Insiders", "Cursor", "Windsurf", "VSCodium", "Zed", "Zed Preview", "Trae", "tsserver", "typescript-language-server", "vtsls").tool("tsserver"),
+				sf("Corepack", "cache", ".cache/node/corepack").by("corepack", "pnpm", "pnpx", "yarn", "yarnpkg").tool("corepack"),
+				sf("Oh My Zsh", "cache", ".oh-my-zsh/cache").found(omzCacheLeaves),
+				sf("Playwright MCP", "cache", "Library/Caches/ms-playwright-mcp").found(playwrightMCPCacheHits),
+			},
 			tools("pkg",
 				"Electron", ".cache/electron", "Prisma", ".cache/prisma",
 				"node-gyp", ".cache/node-gyp", "node-gyp", ".node-gyp", "pyenv", ".pyenv/cache", "rbenv", ".rbenv/cache",
 				"RubyGems", ".gem/ruby/*/cache", "Bundler", ".bundle/cache", "Composer", ".composer/cache",
-				"Hex", ".hex/cache", "opam", ".opam/download-cache", "rustup", ".rustup/downloads",
+				"Hex", ".hex/cache", "opam", ".opam/download-cache",
 				"tnpm", ".tnpm/_cacache", "npm", ".npm/_prebuilds"),
+			[]moleRule{
+				sf("rustup", "pkg", ".rustup/downloads").by("rustup", "rustup-init", "cargo", "rustc", "rustdoc", "rustfmt", "cargo-clippy", "clippy-driver", "cargo-nextest"),
+			},
 			tools("log", "tnpm", ".tnpm/_logs", "npm", ".npm/_logs", "Cacher", ".cacher/logs", "Kite", ".kite/logs"),
 			tools("temp", "CPAN", ".cpan/build", "Podman", ".local/share/containers/storage/tmp", "Vagrant", ".vagrant.d/tmp",
 				"Vim", ".viminfo.tmp", "Volta", ".volta/tmp"),
@@ -226,7 +239,6 @@ var moleGroups = append([]moleGroup{
 			[]moleRule{
 				ok("Zsh 补全缓存，下次启动 shell 时会自动重新生成", ".zcompdump*"),
 				ok("less 的命令历史，清理后只是少了翻页搜索记录", ".lesshst"),
-				ok("wget 的 HSTS 记录，下次访问时会自动重新生成", ".wget-hsts"),
 				rv("Jenkins 工作区的构建输出，清理后下次构建需要重新编译，请确认", ".jenkins/workspace/*/target"),
 			},
 		),
@@ -275,7 +287,17 @@ var moleGroups = append([]moleGroup{
 			// Ported from tw93/Mole V1.74.0 lib/clean/dev.sh clean_postman_partition_caches
 			electronRules("Postman", []string{"Postman", "Postman Helper"}, appSupport+"Postman/Partitions/",
 				"*/Cache", "*/Code Cache", ".*/Cache", ".*/Code Cache"),
+			// Ported from tw93/Mole V1.77.0 lib/clean/app_caches.sh clean_obsidian_electron_caches clean_obsidian_service_worker_caches
+			electronRules("Obsidian", []string{"Obsidian"}, appSupport+"obsidian/", "Cache", "Code Cache"),
+			// Ported from tw93/Mole V1.75.0 lib/clean/app_caches.sh clean_figma_desktop_caches
+			electronRules("Figma", []string{"Figma"}, appSupport+"Figma/DesktopProfile/",
+				"*/Cache", "*/Code Cache", "*/GPUCache", "*/DawnGraphiteCache", "*/DawnWebGPUCache"),
+			// Ported from tw93/Mole V1.75.0 lib/clean/app_caches.sh clean_notion_partition_disk_caches
+			electronRules("Notion", []string{"Notion"}, appSupport+"Notion/Partitions/", "*/Cache", "*/Code Cache"),
 			[]moleRule{
+				rv("Obsidian Service Worker 的缓存存储，清理后相关插件或页面资源会重新生成，请确认", appSupport+"obsidian/Service Worker/CacheStorage").by("Obsidian"),
+				sf("Figma Agent", "cache", "Library/Caches/com.figma.agent").by("Figma"),
+				rv("Notion 分区 Service Worker 的缓存存储，清理后离线页面资源会重新下载，请确认", appSupport+"Notion/Partitions/*/Service Worker/CacheStorage").by("Notion"),
 				sf("VS Code", "log", appSupport+"Code/logs").by("Visual Studio Code", "Code"),
 				sf("Zed", "cache", appSupport+"Zed/node/cache", appSupport+"Zed/node/node-v*/cache").by("Zed", "zed"),
 				sf("CodeBuddy Extension", "cache", appSupport+"CodeBuddyExtension/Cache").by("CodeBuddy", "CodeBuddy CN", "Visual Studio Code", "Code", "Cursor"),
@@ -337,13 +359,12 @@ var moleGroups = append([]moleGroup{
 	},
 	{
 		id: "macos_user", category: "应用缓存与日志", name: "macOS 用户级缓存与状态",
-		impact:  "窗口恢复状态、建议缓存、信息预览缓存和系统应用的沙盒缓存可以重新生成。",
+		impact:  "窗口恢复状态、信息预览缓存和系统应用的沙盒缓存可以重新生成。",
 		rebuild: "系统会按需重新生成",
-		// Ported from tw93/Mole V1.70.0 lib/clean/user.sh clean_system_state / clean_app_containers
+		// Ported from tw93/Mole V1.78.0 lib/clean/user.sh clean_system_state / clean_app_containers
 		rules: join(
 			[]moleRule{
 				ok("各应用的窗口恢复信息，清理后应用以默认窗口打开", "Library/Saved Application State/*"),
-				ok("Siri 建议的本地缓存，系统会按需重新生成", "Library/Suggestions/*"),
 				rv("系统账户身份缓存，清理后部分账户可能需要重新验证，请确认", "Library/IdentityCaches/*"),
 				rv("通讯录头像缓存，清理后头像会重新加载，请确认", appSupport+"AddressBook/Sources/*/Photos.cache"),
 				sf("Messages", "cache", "Library/Messages/StickerCache", "Library/Messages/Caches/Previews/Attachments",
@@ -352,14 +373,12 @@ var moleGroups = append([]moleGroup{
 					containers+"com.apple.podcasts/Data/tmp/*.img", containers+"com.apple.podcasts/Data/tmp/*CFNetworkDownload*.tmp").by("Podcasts"),
 			},
 			tools("temp",
-				"Media analysis", containers+"com.apple.mediaanalysisd/Data/tmp/*",
 				"Apple Configurator", containers+"com.apple.configurator.xpc.InternetService/Data/tmp/*",
 				"Aerial wallpaper", containers+"com.apple.wallpaper.extension.aerials/Data/tmp/*",
 				// shortcut: geod keeps about a thousand tmp files, so its tmp folder is one item instead of Mole's per-file list; the OS recreates the folder, split per file if that proves wrong.
 				"Geod", containers+"com.apple.geod/Data/tmp",
 				"Apple Media Services", containers+"com.apple.AppleMediaServicesUI.UtilityExtension/Data/tmp/*"),
 			tools("cache",
-				"Media analysis", containers+"com.apple.mediaanalysisd/Data/Library/Caches/*",
 				"App Store", containers+"com.apple.AppStore/Data/Library/Caches/*",
 				"Stocks", containers+"com.apple.stocks/Data/Library/Caches/*",
 				"Memoji picker", containers+"com.apple.AvatarUI.AvatarPickerMemojiPicker/Data/Library/Caches/*",
@@ -435,6 +454,176 @@ func (s *Scanner) globHome(pattern string) []string {
 		}
 	}
 	return found
+}
+
+// omzCacheLeaves lists ~/.oh-my-zsh/cache children excluding completions/,
+// which sits on zsh's fpath and breaks active shell Tab completion if removed.
+// Ported from tw93/Mole V1.75.0 lib/clean/dev.sh clean_dev_shell
+func omzCacheLeaves(s *Scanner) []moleHit {
+	root := filepath.Join(s.home, ".oh-my-zsh/cache")
+	if !realDir(root) {
+		return nil
+	}
+	var hits []moleHit
+	for _, entry := range readDir(root) {
+		if isHidden(entry.name) || strings.EqualFold(entry.name, "completions") {
+			continue
+		}
+		p := filepath.Join(root, entry.name)
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink == 0 {
+			hits = append(hits, moleHit{path: p})
+		}
+	}
+	return hits
+}
+
+// playwrightMCPCacheHits expands ~/Library/Caches/ms-playwright-mcp/mcp-*/Default/<leaf>
+// for the 5 regenerable cache folders while leaving profiles and cookies untouched.
+// Ported from tw93/Mole V1.76.0 lib/clean/dev.sh clean_playwright_mcp_caches
+func playwrightMCPCacheHits(s *Scanner) []moleHit {
+	root := filepath.Join(s.home, "Library/Caches/ms-playwright-mcp")
+	if !realDir(root) {
+		return nil
+	}
+	leaves := []string{"Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache"}
+	var hits []moleHit
+	for _, entry := range readDir(root) {
+		if !strings.HasPrefix(strings.ToLower(entry.name), "mcp-") {
+			continue
+		}
+		profile := filepath.Join(root, entry.name)
+		defDir := filepath.Join(profile, "Default")
+		if !realDir(profile) || !realDir(defDir) {
+			continue
+		}
+		for _, leaf := range leaves {
+			p := filepath.Join(defDir, leaf)
+			if realDir(p) {
+				hits = append(hits, moleHit{path: p})
+			}
+		}
+	}
+	return hits
+}
+
+// Ported from tw93/Mole V1.77.0 bin/clean.sh PROTECTED_SW_DOMAINS & lib/clean/caches.sh
+var protectedSWDomains = []string{
+	"capcut.com", "photopea.com", "pixlr.com",
+	"docs.google.com", "sheets.google.com", "slides.google.com", "drive.google.com", "mail.google.com",
+	"github.com", "gitlab.com", "codepen.io", "codesandbox.io", "replit.com", "stackblitz.com",
+	"notion.so", "figma.com", "linear.app", "excalidraw.com",
+}
+
+func swOriginDirProtected(originDir string) (protected, unread bool) {
+	indexPath := filepath.Join(originDir, "index.txt")
+	if info, err := os.Lstat(indexPath); err == nil && info.Mode().IsRegular() {
+		data, err := os.ReadFile(indexPath)
+		if err != nil {
+			return true, true
+		}
+		lower := strings.ToLower(string(data))
+		for _, domain := range protectedSWDomains {
+			if strings.Contains(lower, domain) {
+				return true, false
+			}
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return true, true
+	}
+	baseLower := strings.ToLower(filepath.Base(originDir))
+	for _, domain := range protectedSWDomains {
+		if strings.Contains(baseLower, domain) {
+			return true, false
+		}
+	}
+	return false, false
+}
+
+func swCacheOriginProtected(cacheDir string) (protected, unread bool) {
+	if prot, un := swOriginDirProtected(filepath.Dir(cacheDir)); prot {
+		return prot, un
+	}
+	baseLower := strings.ToLower(filepath.Base(cacheDir))
+	for _, domain := range protectedSWDomains {
+		if strings.Contains(baseLower, domain) {
+			return true, false
+		}
+	}
+	return false, false
+}
+
+// swStorageHasProtectedOrigin reports whether storage itself or any direct
+// origin subfolder names a protected domain or cannot be read.
+func swStorageHasProtectedOrigin(storage string) (protected, unread bool) {
+	if prot, un := swOriginDirProtected(storage); prot {
+		return prot, un
+	}
+	entries, err := readDirEntries(storage)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, false
+		}
+		return true, true
+	}
+	for _, entry := range entries {
+		p := filepath.Join(storage, entry.Name())
+		if entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+			continue
+		}
+		if prot, un := swOriginDirProtected(p); prot {
+			return prot, un
+		}
+	}
+	return false, false
+}
+
+// serviceWorkerCacheHits returns individual CacheStorage/<origin>/<cache>
+// entries whose origin index does not match protectedSWDomains. If a
+// CacheStorage folder has no two-level origin layout, it falls back to the
+// CacheStorage folder itself only when readable and no origin names a protected domain.
+func serviceWorkerCacheHits(base string) func(s *Scanner) []moleHit {
+	return func(s *Scanner) []moleHit {
+		var hits []moleHit
+		for _, storage := range s.globHome(base + "*/Service Worker/CacheStorage") {
+			if !realDir(storage) {
+				continue
+			}
+			origins, err := readDirEntries(storage)
+			if err != nil {
+				continue
+			}
+			foundNested := false
+			unreadable := false
+			for _, origin := range origins {
+				if origin.Type()&os.ModeSymlink != 0 || !origin.IsDir() {
+					continue
+				}
+				originPath := filepath.Join(storage, origin.Name())
+				caches, err := readDirEntries(originPath)
+				if err != nil {
+					unreadable = true
+					continue
+				}
+				for _, c := range caches {
+					if c.Type()&os.ModeSymlink != 0 || !c.IsDir() {
+						continue
+					}
+					cachePath := filepath.Join(originPath, c.Name())
+					foundNested = true
+					if prot, _ := swCacheOriginProtected(cachePath); prot {
+						continue
+					}
+					hits = append(hits, moleHit{path: cachePath})
+				}
+			}
+			if !foundNested && !unreadable {
+				if prot, _ := swStorageHasProtectedOrigin(storage); !prot {
+					hits = append(hits, moleHit{path: storage})
+				}
+			}
+		}
+		return hits
+	}
 }
 
 // moleGroupSpecs turns the rule groups into clean rows. Roots are the paths
