@@ -278,7 +278,6 @@ func showFlyout(fromTrayClick bool) {
 	w.Show()
 	w.SetTitle(appName + " " + L("菜单栏工具", "Menu bar panel"))
 	w.Focus()
-	requestActivationScan()
 	if fresh {
 		return // the new page asks for its state in OnDidFinishLoad; pushing now would send the payload twice
 	}
@@ -357,13 +356,18 @@ func startTelemetryTimer() {
 // appVisible reports whether something of the app is on screen and therefore
 // worth refreshing.
 func appVisible() bool {
-	if w := activeMainWindow(); w != nil && w.IsVisible() {
+	if mainWindowVisible() {
 		return true
 	}
 	if w := flyoutWindow.Load(); w != nil && !w.IsDestroyed() && w.IsVisible() {
 		return true
 	}
 	return false
+}
+
+func mainWindowVisible() bool {
+	w := activeMainWindow()
+	return w != nil && w.IsVisible()
 }
 
 // buildApplicationMenu builds the menu bar the Swift app built by hand. Without

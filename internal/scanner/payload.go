@@ -83,6 +83,7 @@ func (s *Scanner) buildFullScanPayload(onApps func([]map[string]any, string)) Fu
 		HomePath:               s.home,
 		PurgeRoots:             purgeRoots,
 		AISessionRetentionDays: AISessionRetentionDays(),
+		LargeFiles:             []map[string]any{},
 	}
 	// The sections read the disk independently: each keeps its own claims and
 	// shares only locked state (whitelist, read warnings, icon cache), so they
@@ -111,7 +112,6 @@ func (s *Scanner) buildFullScanPayload(onApps func([]map[string]any, string)) Fu
 		func() { payload.AIMoonBands = view.scanAICaches() },
 		func() { payload.PurgeItems = view.scanBuildArtifactsWithRoots(purgeRoots.AbsolutePaths()) },
 		func() { payload.OrphanLeftovers = view.scanOrphanedLeftovers() },
-		func() { payload.LargeFiles = view.scanLargeFiles() },
 		func() { payload.InstallerFiles = view.scanInstallerPackages() },
 		func() { payload.CleanExcludedRoots = view.cleanExcludedRoots() },
 		func() { payload.AIExcludedRoots = view.aiExcludedRoots() },

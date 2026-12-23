@@ -163,6 +163,111 @@ assert.equal(app.configSizeGb, 0);
   assert.match(html, /prefers-reduced-motion: reduce.*\.app-icon-img.*transition: none/);
 }
 
+// Background receipts preserve choices by stable group id and by file path after re-sorting.
+{
+  const S = vm.createContext({ STATE: { scanBackground: true, homePath: '/Users/fixture' } });
+  ['selectedSubpaths', 'normalizeComparePath', 'preserveBackgroundSelections'].forEach(name => load(name, S));
+  const before = [
+    { id: 'safe', path: '~/Caches/old-first', checked: false, subpaths: [{ path: '~/Caches/safe/one/', checked: false }, { path: '~/Caches/safe/two', checked: true }] },
+    { id: 'review', checked: false, subpaths: [{ path: '~/Caches/review', checked: true }] },
+    { path: '~/Caches/by-path/', checked: false, subpaths: [{ path: '~/Caches/by-path/one', checked: false }] },
+  ];
+  const next = [
+    { id: 'review', tier: 'review', checked: false, subpaths: [{ path: '/Users/fixture/Caches/review/', tier: 'review', checked: false }] },
+    { id: 'safe', path: '~/Caches/new-first', checked: true, subpaths: [
+      { path: '/Users/fixture/Caches/safe/one', tier: 'safe', checked: true },
+      { path: '~/Caches/safe/two', tier: 'protected', checked: true },
+      { path: '~/Caches/safe/new-review', tier: 'review', checked: false },
+      { path: '~/Caches/safe/new-protected', tier: 'protected', checked: true },
+    ] },
+    { path: '/Users/fixture/Caches/by-path', checked: true, subpaths: [{ path: '/Users/fixture/Caches/by-path/one/', checked: true }] },
+    { id: 'new-review', tier: 'review', checked: false, subpaths: [{ path: '~/Caches/review', tier: 'review', checked: false }] },
+    { id: 'new-safe', tier: 'safe', checked: true, subpaths: [{ path: '~/Caches/new-safe', tier: 'safe', checked: true }] },
+    { id: 'new-protected', tier: 'protected', checked: true, subpaths: [{ path: '~/Caches/new-protected', tier: 'safe', checked: true }] },
+  ];
+  const snapshot = JSON.stringify(before);
+  const result = S.preserveBackgroundSelections(next, before);
+  assert.equal(result, next);
+  assert.equal(result[0].checked, true, 'a selected review subpath survives and recomputes its parent');
+  assert.deepEqual(result[1].subpaths.map(sp => sp.checked), [false, false, false, false], 'old deselection wins; newly protected and review paths stay out');
+  assert.equal(result[1].checked, false, 'an empty selected set cannot leave the group checked');
+  assert.equal(result[2].checked, false, 'groups without id match by normalized path');
+  assert.equal(result[3].checked, false, 'a new row cannot borrow another group\'s child selection');
+  assert.equal(result[4].checked, true, 'a new safe row retains the scanner default');
+  assert.equal(result[5].checked, false);
+  assert.equal(result[5].subpaths[0].checked, false, 'a protected parent blocks every child');
+  assert.equal(JSON.stringify(before), snapshot, 'merging never mutates the previous receipt');
+  const files = S.preserveBackgroundSelections([
+    { id: 'artifact_0', path: '/Users/fixture/Projects/B/target', checked: false },
+    { id: 'artifact_1', path: '~/Projects/A/target', checked: true },
+    { id: 'artifact_2', path: '~/Projects/new/target', checked: false },
+    { id: 'only-id', checked: false },
+    { path: '~/Downloads/Setup.dmg', tier: 'protected', checked: true },
+  ], [
+    { id: 'artifact_0', path: '~/Projects/A/target/', checked: false },
+    { id: 'artifact_1', path: '~/Projects/B/target', checked: true },
+    { id: 'only-id', checked: true },
+    { path: '/Users/fixture/Downloads/Setup.dmg', checked: true },
+  ]);
+  assert.deepEqual(files.map(row => row.checked), [true, false, false, true, false], 'file choices follow paths rather than positional ids; id-only rows still match');
+  S.STATE.scanBackground = false;
+  const explicit = [{ id: 'safe', checked: true, subpaths: [{ path: '~/Caches/safe/one', checked: true }] }];
+  assert.equal(S.preserveBackgroundSelections(explicit, before), explicit);
+  assert.equal(explicit[0].checked, true, 'explicit receipts retain the scanner defaults');
+}
+
+// Only an automatic scan with settled results is silent; the real completion keeps flags until the merge.
+{
+  const timers = [], merges = [];
+  const S = vm.createContext({
+    STATE: { module: 'clean', scanCompleted: true, scanRunning: false, scanBackground: false, scanRefresh: false,
+      appsList: [], orphanLeftoversList: [], cleanGroups: [], aiMoonBands: [], purgeItems: [], installerFiles: [], largeFiles: [] },
+    refreshing: false, editedAppSelections: new Set(['edited']), failedAppIcons: new Set(),
+    setTimeout(callback, delay) { timers.push({ callback, delay }); return timers.length; }, clearTimeout() {},
+    noteNativeScanStarted() {}, updateSidebarBadges() {}, renderModule() {}, renderMenuBarTrayContent() {},
+    reconcileAfterScan() {}, recomputeDiskAnalyzeTotals() {}, renderRuntimeBanner() {}, showToast() {},
+    document: { getElementById() { return { classList: { contains() { return false; } } }; } },
+  });
+  S.window = S;
+  ['selectedSubpaths', 'normalizeComparePath', 'scanRowsWithFailures', 'preserveBackgroundSelections',
+    'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps'].forEach(name => load(name, S));
+  loadConst('tabCount', S);
+  loadCallback('onNativeRealScanComplete', S);
+  const done = S.onNativeRealScanComplete;
+  S.onNativeRealScanComplete = function(payload) {
+    merges.push([S.STATE.scanRunning, S.STATE.scanBackground, S.STATE.scanRefresh]);
+    return done(payload);
+  };
+  const start = script.indexOf('  let scanning = false, scanTimer = null;');
+  const wrapper = script.indexOf('  const prevDone = window.onNativeRealScanComplete;');
+  assert.ok(start > 0 && wrapper > start);
+  vm.runInContext(script.slice(start, script.indexOf('\n  function listPlaceholder()', start)), S);
+  vm.runInContext(script.slice(wrapper, script.indexOf('\n  // Theme:', wrapper)), S);
+  S.STATE.cleanGroups = [{ id: 'safe', checked: false, subpaths: [{ path: '/cache', checked: false }] }];
+  S.onNativeRealScanStarted({ background: true });
+  assert.deepEqual([S.STATE.scanRunning, S.STATE.scanBackground, S.STATE.scanRefresh, S.STATE.scanCompleted, S.STATE.appsScanReady], [true, true, true, true, true]);
+  assert.equal(timers.length, 0, 'silent scans never register the slow-scan toast');
+  assert.equal(S.editedAppSelections.has('edited'), true, 'background startup keeps edited application choices');
+  assert.equal(vm.runInContext('tabCount(3)', S), ' (3)', 'background refresh retains tab counts');
+  S.onNativeRealScanComplete({ cleanGroups: [{ id: 'safe', checked: true, subpaths: [{ path: '/cache', checked: true }] }] });
+  assert.deepEqual(merges.at(-1), [false, true, true], 'the merge sees background/refresh flags after running ends');
+  assert.equal(S.STATE.cleanGroups[0].checked, false, 'the actual completion preserves a background deselection');
+  assert.deepEqual([S.STATE.scanRunning, S.STATE.scanBackground, S.STATE.scanRefresh], [false, false, false]);
+  for (const [opts, complete, refreshing] of [[undefined, true, false], [{ background: false }, true, false], [{ background: true }, false, false], [{ background: true }, true, true]]) {
+    S.STATE.scanCompleted = complete; S.refreshing = refreshing; timers.length = 0; S.editedAppSelections.add('edited');
+    S.onNativeRealScanStarted(opts);
+    const refresh = complete && refreshing;
+    assert.deepEqual([S.STATE.scanRunning, S.STATE.scanBackground, S.STATE.scanCompleted, S.STATE.scanRefresh, S.STATE.appsScanReady], [true, false, false, refresh, refresh]);
+    assert.equal(S.editedAppSelections.size, 0, 'explicit/initial startup clears stale application edits');
+    assert.deepEqual(timers.map(timer => timer.delay), refresh ? [] : [20000], 'only blocking scans register the slow-scan toast');
+    assert.equal(vm.runInContext('tabCount(3)', S), '', 'blocking scans hide counts');
+    S.onNativeRealScanComplete(null);
+    assert.equal(S.STATE.scanRunning, true, 'an empty receipt cannot end the scan');
+    S.onNativeRealScanComplete({ cleanGroups: [] });
+    assert.deepEqual([S.STATE.scanRunning, S.STATE.scanBackground, S.STATE.scanRefresh], [false, false, false]);
+  }
+}
+
 // Early app receipts unlock only uninstall, and late receipts cannot enlarge a choice.
 {
   const S = vm.createContext({
@@ -176,7 +281,7 @@ assert.equal(app.configSizeGb, 0);
   });
   S.window = S;
   ['selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'scanRowsWithFailures',
-    'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps', 'toggleAppCheck', 'toggleAppSubpathCheck', 'buildCleanEntries'].forEach(name => load(name, S));
+    'preserveBackgroundSelections', 'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps', 'toggleAppCheck', 'toggleAppSubpathCheck', 'buildCleanEntries'].forEach(name => load(name, S));
   ['onNativeAppsScanReady', 'onNativeRealScanComplete'].forEach(name => loadCallback(name, S));
   const model = (id, name) => ({ id, name, appPath: '/Applications/' + name + '.app', checked: false, subpaths: [
     { path: '/Applications/' + name + '.app', kind: 'app', checked: true, sizeGb: 1 },
@@ -681,6 +786,7 @@ load('applyUninstallModeToApps', receipts);
 load('mergeAppsScan', receipts);
 receipts.editedAppSelections = new Set();
 receipts.failedAppIcons = new Set();
+load('preserveBackgroundSelections', receipts);
 loadCallback('onNativeRealScanComplete', receipts);
 receipts.onNativeRealScanComplete({ cleanGroups: null, aiMoonBands: null, appsList: null, orphanLeftoversList: null, purgeItems: null, installerFiles: null, largeFiles: null, whitelist: null });
 for (const key of ['cleanGroups', 'aiMoonBands', 'appsList', 'orphanLeftoversList', 'purgeItems', 'installerFiles', 'largeFiles', 'whitelist']) {
@@ -757,6 +863,7 @@ assert.equal(frozenRestore.uninstallMode, 'standard', 'restore metadata uses the
   U.window = U;
   ['absolutePath', 'hasNum', 'fmtDiskSizeGb', 'escHtml', 'jsq', 'selectedSubpaths', 'selectedSizeGb', 'normalizeComparePath', 'withinComparePath', 'scanResultsUsable', 'softwareAppsUsable', 'scanRowsWithFailures', 'mergeAppsScan', 'applyAppSort', 'applyUninstallModeToApps', 'setUninstallMode', 'toggleAppSubpathCheck', 'toggleAppCollapseRoot', 'appUninstallSummary', 'appUninstallPathsHTML', 'markSubpathsMoved', 'markItemFailed', 'markItemSkipped', 'buildRestoreData', 'buildCleanEntries', 'servicesHasContent', 'resolveTrash', 'pruneCleanedRows', 'unpruneSubpaths', 'unpruneRows', 'restoreSnapshotEntities'].forEach(name => load(name, U));
   ['fmtPartialGb', 'spSizeText', 'rowKey', 'prunedRows', 'PRUNE_SELECTED_KEY'].forEach(name => loadConst(name, U));
+  load('preserveBackgroundSelections', U);
   loadCallback('onNativeRealScanComplete', U);
   const root = '~/Library/Containers/org.example.product';
   const model = { id: 'example', name: 'Example', appPath: '/Applications/Example.app', checked: false, keepPersonal: true, appSizeGb: 1, cacheSizeGb: 0.3, configSizeGb: 0.7, leftoverSizeGb: 1, subpaths: [

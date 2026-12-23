@@ -332,12 +332,19 @@ func pushPurgeRootsChanged(action, path string, roots scanner.PurgeRoots, err er
 	evaluate("window.onNativePurgeRootsChanged ? window.onNativePurgeRootsChanged(" + jsonOf(payload) + ") : undefined")
 }
 
-// pushRealSystemScanNow scans installed apps, leftovers, large files, installer
+// pushRealSystemScanNow scans installed apps, leftovers, installer
 // packages and the clean groups, then sends the whole payload to the page.
+const (
+	autoScanCleanCooldown = 15 * time.Minute
+	autoScanDirtyCooldown = 3 * time.Minute
+)
+
 var systemScanQueue struct {
 	sync.Mutex
 	running             bool
 	again               bool
+	background          bool
+	nextBackground      bool
 	lastScript          string
 	lastStarted         time.Time
 	lastFinished        time.Time
@@ -358,23 +365,25 @@ func queueSystemScan() bool {
 	defer systemScanQueue.Unlock()
 	if systemScanQueue.running {
 		systemScanQueue.again = true
+		systemScanQueue.nextBackground = false
 		return false
 	}
 	systemScanQueue.running = true
+	systemScanQueue.background = false
 	systemScanQueue.lastStarted = time.Now()
 	systemScanQueue.externalScanPending = false
 	return true
 }
 
-// Hidden file events mark the result stale; automatic refresh waits for a visible surface.
+// Hidden file events mark the result stale; automatic refresh waits for the main window.
 func requestExternalChangeScan() {
-	if queueAutomaticSystemScan(appVisible(), true, time.Now()) {
+	if queueAutomaticSystemScan(mainWindowVisible(), true, time.Now()) {
 		runSystemScan()
 	}
 }
 
 func requestActivationScan() {
-	if queueAutomaticSystemScan(appVisible(), false, time.Now()) {
+	if queueAutomaticSystemScan(mainWindowVisible(), false, time.Now()) {
 		runSystemScan()
 	}
 }
@@ -388,9 +397,9 @@ func queueAutomaticSystemScan(visible, changed bool, now time.Time) bool {
 	if !visible || systemScanQueue.running || systemScanQueue.again {
 		return false
 	}
-	cooldown := 60 * time.Second
+	cooldown := autoScanCleanCooldown
 	if systemScanQueue.externalScanPending {
-		cooldown = 15 * time.Second
+		cooldown = autoScanDirtyCooldown
 	}
 	last := systemScanQueue.lastStarted
 	if systemScanQueue.lastFinished.After(last) {
@@ -400,6 +409,7 @@ func queueAutomaticSystemScan(visible, changed bool, now time.Time) bool {
 		return false
 	}
 	systemScanQueue.running = true
+	systemScanQueue.background = true
 	systemScanQueue.lastStarted = now
 	systemScanQueue.externalScanPending = false
 	return true
@@ -411,6 +421,8 @@ func nextSystemScan() bool {
 	systemScanQueue.lastFinished = time.Now()
 	if systemScanQueue.again {
 		systemScanQueue.again = false
+		systemScanQueue.background = systemScanQueue.nextBackground
+		systemScanQueue.nextBackground = false
 		systemScanQueue.lastStarted = systemScanQueue.lastFinished
 		systemScanQueue.externalScanPending = false
 		return true
@@ -429,7 +441,10 @@ func pushRealSystemScanNow() {
 func runSystemScan() {
 	go func() {
 		for {
-			evaluate("window.onNativeRealScanStarted ? window.onNativeRealScanStarted() : undefined")
+			systemScanQueue.Lock()
+			bg := systemScanQueue.background
+			systemScanQueue.Unlock()
+			evaluate("window.onNativeRealScanStarted ? window.onNativeRealScanStarted(" + jsonOf(map[string]any{"background": bg}) + ") : undefined")
 			payload := scanner.Shared.BuildFullScanPayloadWithAppsReady(func(apps []map[string]any, homePath string) {
 				evaluate("window.onNativeAppsScanReady ? window.onNativeAppsScanReady(" + jsonOf(map[string]any{"appsList": apps, "homePath": homePath}) + ") : undefined")
 			})

@@ -2860,6 +2860,82 @@ const tierSetup = `
   tp.installerFiles=[{...tp.installerFiles[0],tier:'review',checked:false,reason:'安装包已经装过，确认后再删除。'}];
   onNativeRealScanComplete(tp);
 `;
+for (const theme of ['dark', 'light']) for (const lang of ['zh', 'en']) {
+  add(`system-scan-background-silent-${theme}-${lang}`, `
+    const baseline=structuredClone(qaFixture);
+    baseline.purgeItems[0].id='artifact_0';baseline.installerFiles[0].id='installer_0';
+    onNativeRealScanComplete(structuredClone(baseline));switchModule('clean');
+    ${lang === 'en' ? "await qaEn('background baseline');" : ''}
+    document.documentElement.dataset.theme='${theme}';
+    const appId=qaFixture.appsList[0].id,appIndex=STATE.appsList.findIndex(app=>app.id===appId);
+    toggleAppCheck(appIndex);toggleAppSubpathCheck(appIndex,0);
+    const tabs=document.querySelector('#moduleStage .segmented-tabs').textContent;
+    const softwareMeta=document.getElementById('navMetaSoftware').textContent;
+    const nativeSetTimeout=window.setTimeout;let slowNotices=0;
+    window.setTimeout=(callback,delay,...args)=>delay===20000?(++slowNotices,0):nativeSetTimeout(callback,delay,...args);
+    try{
+      onNativeRealScanStarted({background:true});await qaSettle();
+      qaAssert(STATE.scanRunning&&STATE.scanBackground&&STATE.scanRefresh&&STATE.scanCompleted&&STATE.appsScanReady,'background refresh retains usable complete results');
+      qaAssert(slowNotices===0,'background refresh never registers a slow-scan toast');
+      qaAssert(document.getElementById('scanSourceBadge').textContent==='${lang === 'zh' ? '正在后台更新' : 'Updating in background'}','background source badge is localized');
+      qaAssert(document.getElementById('moduleStage').getAttribute('aria-busy')==='false','background refresh does not lock the stage');
+      qaAssert(!document.getElementById('primaryBtnText').closest('button').disabled,'the selected preview stays available');
+      qaAssert([...document.querySelectorAll('#moduleStage input[type=checkbox]')].every(input=>!input.disabled),'background checkboxes stay available');
+      qaAssert(document.getElementById('btnRescanText').closest('button').disabled,'background refresh still blocks duplicate refresh requests');
+      qaAssert(document.querySelector('#moduleStage .segmented-tabs').textContent===tabs,'background refresh retains tab counts');
+      qaAssert(document.getElementById('navMetaSoftware').textContent===softwareMeta,'background refresh retains the application badge');
+      for(const id of ['navMetaClean','navMetaMoon','navMetaSoftware','navMetaPurge'])qaAssert(document.getElementById(id).textContent!==t('扫描中'),'background refresh keeps settled '+id);
+      const cancelled=document.querySelector('#moduleStage input[onclick^="toggleCleanCheck(0,"]');
+      const reviewed=document.querySelector('#moduleStage input[onclick^="toggleCleanCheck(2,"]');
+      qaAssert(cancelled&&reviewed,'safe and review choices are visible');cancelled.click();
+      document.querySelector('#moduleStage input[onclick^="toggleCleanCheck(2,"]').click();
+      const aiReview=STATE.aiMoonBands.findIndex(row=>row.tier==='review');toggleMoonCheck(aiReview);
+      toggleOrphanCheck(0);togglePurgeCheck(0);toggleInstallerCheck(0);
+      qaAssert(!STATE.cleanGroups[0].checked&&STATE.cleanGroups[2].checked,'users can change both safe and review choices during refresh');
+      for(const [module,keys] of [['clean',['cleanGroups']],['ai_moon',['aiMoonBands']],['software',['appsList']],['purge',['purgeItems','installerFiles']]]){
+        const saved=keys.map(key=>STATE[key]);keys.forEach(key=>STATE[key]=[]);switchModule(module);await qaSettle();
+        qaAssert(document.getElementById('moduleStage').getAttribute('aria-busy')==='false','a background empty '+module+' is settled');
+        qaAssert(!document.querySelector('#moduleStage .skel-row,#moduleStage [data-inspector-scanning]'),'an existing empty '+module+' does not flash skeletons');
+        qaAssert(document.getElementById('heroHeadline').textContent!==t('正在扫描本机目录'),'an empty '+module+' keeps its settled headline');
+        keys.forEach((key,index)=>STATE[key]=saved[index]);
+      }
+      switchModule('clean');
+      const next=structuredClone(baseline),locked=structuredClone(next.cleanGroups[0]),newReview=structuredClone(next.cleanGroups[2]);
+      Object.assign(locked,{id:'new-protected',path:'~/Library/Caches/New Protected',tier:'protected',checked:true});
+      locked.subpaths.forEach((sp,index)=>Object.assign(sp,{path:locked.path+'/'+index,checked:true}));
+      Object.assign(newReview,{id:'new-review',path:'~/Projects/New/target'});
+      newReview.subpaths.forEach((sp,index)=>sp.path=newReview.path+'/'+index);
+      next.cleanGroups[0].subpaths.push({path:'~/Library/Caches/Canvas/new-review',tier:'review',sizeGb:0.1,checked:false},{path:'~/Library/Caches/Canvas/new-protected',tier:'protected',sizeGb:0.1,checked:true});
+      next.cleanGroups[2].subpaths[0].path=baseline.homePath+next.cleanGroups[2].subpaths[0].path.slice(1)+'/';
+      next.cleanGroups=[locked,...next.cleanGroups,newReview];
+      next.purgeItems[0].id='artifact_1';next.purgeItems.unshift({...next.purgeItems[0],id:'artifact_0',path:'~/Projects/New/target',checked:false});
+      next.installerFiles[0].id='installer_1';next.installerFiles.unshift({...next.installerFiles[0],id:'installer_0',path:'~/Downloads/New Setup.dmg',checked:false});
+      next.appsList.find(app=>app.id===appId).subpaths.push({path:'~/Library/Caches/Canvas/new-app-cache',kind:'cache',sizeGb:0.1,checked:true});
+      onNativeRealScanComplete(structuredClone(next));await qaSettle();
+      const safe=STATE.cleanGroups.find(row=>row.id==='cache'),review=STATE.cleanGroups.find(row=>row.id==='review'),protectedRow=STATE.cleanGroups.find(row=>row.id==='new-protected');
+      qaAssert(!safe.checked&&safe.subpaths.every(sp=>sp.checked===false),'the cancelled safe group remains unselected including new review/protected paths');
+      qaAssert(review.checked&&review.subpaths.every(sp=>sp.checked),'the review choice survives normalized child paths');
+      qaAssert(!protectedRow.checked&&protectedRow.subpaths.every(sp=>sp.checked===false),'a new protected row and its children are never selected');
+      qaAssert(!STATE.cleanGroups.find(row=>row.id==='new-review').checked,'a new review row retains its unselected default');
+      qaAssert(STATE.aiMoonBands.find(row=>row.id===baseline.aiMoonBands[aiReview].id).checked&&STATE.orphanLeftoversList[0].checked,'AI and orphan selections survive the same background receipt');
+      qaAssert(!STATE.purgeItems.find(row=>row.path===baseline.purgeItems[0].path).checked&&STATE.installerFiles.find(row=>row.path===baseline.installerFiles[0].path).checked,'build and installer choices survive positional id changes');
+      qaAssert(!STATE.purgeItems[0].checked&&!STATE.installerFiles[0].checked,'new file paths cannot inherit reused positional ids');
+      const app=STATE.appsList.find(row=>row.id===appId);
+      qaAssert(app.checked&&app.subpaths[0].checked===false&&app.subpaths[1].checked&&app.subpaths.at(-1).checked===false,'uninstall selection survives while new paths stay out');
+      qaAssert(STATE.scanCompleted&&!STATE.scanRunning&&!STATE.scanBackground&&!STATE.scanRefresh,'completion resets all transient scan flags after merging');
+      qaAssert(document.getElementById('scanSourceBadge').textContent==='${lang === 'zh' ? '本机扫描已返回' : 'Local scan returned'}','completion restores the settled source badge');
+      qaAssert(!document.getElementById('primaryBtnText').closest('button').disabled&&!document.getElementById('btnRescanText').closest('button').disabled,'completion retains selection and restores refresh');
+      ${lang === 'en' ? "await qaEn('background final');" : ''}
+      onNativeRealScanStarted();await qaSettle();
+      qaAssert(!STATE.scanCompleted&&!STATE.scanBackground&&!STATE.scanRefresh&&STATE.scanRunning,'a no-argument start remains an explicit blocking scan');
+      qaAssert(document.getElementById('moduleStage').getAttribute('aria-busy')==='true'&&document.getElementById('primaryBtnText').closest('button').disabled,'explicit scanning locks stale results');
+      qaAssert(document.getElementById('scanSourceBadge').textContent==='${lang === 'zh' ? '正在读取本机' : 'Reading this Mac'}'&&slowNotices===1,'explicit scanning restores its source badge and slow-scan notice');
+      qaAssert(__qa.actions.every(action=>action.action==='setLanguage'&&action.language==='en'&&action.explicit===true),'native scan receipts and selection changes never request another scan or mutate files: '+JSON.stringify(__qa.actions));
+      onNativeRealScanComplete(structuredClone(next));
+    }finally{window.setTimeout=nativeSetTimeout;}
+  `);
+  Object.assign(scenarios.at(-1),{width:1060,height:760});
+}
 const tierExpect = {
   clean: { safe: 4, review: 2, protected: 4, rows: 'STATE.cleanGroups' },
   ai_moon: { safe: 1, review: 0.2, protected: 5.6, rows: 'STATE.aiMoonBands' },

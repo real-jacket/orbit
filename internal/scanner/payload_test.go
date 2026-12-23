@@ -3,12 +3,61 @@ package scanner
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestBuildFullScanPayloadSkipsPersonalLargeFileWalk(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read the denied traversal fixture")
+	}
+	s := moleTestScanner(t, "/sbin/launchd\n")
+	s.appDirs = []string{filepath.Join(s.home, "Applications")}
+	s.systemLibrary = filepath.Join(s.home, "system-library")
+	s.systemTCCPath = filepath.Join(s.home, "no-tcc")
+	s.installProbe = func(aiInstall) bool { return false }
+	writeTestFile(t, filepath.Join(s.home, "Documents/personal/archive/movie.bin"), 16_000_000)
+	// Installer discovery stops above this directory; only the removed deep walk reaches it.
+	denied := fixtureDir(t, s.home, "Documents/personal/archive/locked", 4096)
+	if err := os.Chmod(denied, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Chmod(denied, 0o755)
+		clearReadWarningsForRoots([]string{s.home})
+	})
+	clearReadWarningsForRoots([]string{s.home})
+	if files := s.scanLargeFiles(); len(files) != 1 || files[0]["path"] != "~/Documents/personal/archive/movie.bin" {
+		t.Fatalf("the independent large-file scan must still reach the fixture: %v", files)
+	}
+	found := false
+	for _, warning := range scanReadWarnings(s.home) {
+		if warning["path"] == denied && warning["kind"] == warnPermission {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the deep-walk tripwire did not produce an actual read warning")
+	}
+	payload := s.BuildFullScanPayload()
+	if payload.LargeFiles == nil || len(payload.LargeFiles) != 0 {
+		t.Fatalf("full scans must leave large files to the space analyzer: %v", payload.LargeFiles)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil || !bytes.Contains(data, []byte(`"largeFiles":[]`)) {
+		t.Fatalf("the payload must publish an empty array, not null: err=%v, payload=%s", err, data)
+	}
+	for _, warning := range payload.ReadWarnings {
+		path, _ := warning["path"].(string)
+		if withinPath(path, filepath.Join(s.home, "Documents")) {
+			t.Fatalf("full scan recursed into personal documents: %v", warning)
+		}
+	}
+}
 
 func TestBuildFullScanPayloadPublishesAppsBeforeCompletion(t *testing.T) {
 	s := moleTestScanner(t, "/sbin/launchd\n")

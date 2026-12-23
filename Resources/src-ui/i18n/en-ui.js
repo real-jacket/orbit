@@ -966,6 +966,7 @@ I18N.add({
   "复制记录": "Copy records",
   "刷新扫描": "Rescan",
   "正在读取本机": "Reading this Mac",
+  "正在后台更新": "Updating in background",
   "部分测量受限": "Measurements limited",
   "本地 AI 目录审查 · 不等于 CLI 清理": "Local AI folder review · not a CLI cleanup",
   "本机扫描已返回": "Local scan returned",

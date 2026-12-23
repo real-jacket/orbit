@@ -2735,6 +2735,7 @@ const DEFAULT_STATE = {
   scanCompleted: false,
   scanRunning: false,
   scanRefresh: false,
+  scanBackground: false,
   scanReadWarnings: [],
   aiMoonBands: [],
   aiToolFilter: 'all',
@@ -3739,12 +3740,12 @@ window.onNativeRealScanComplete = function(payload) {
       orphan_jetbrains: { bg: 'color-mix(in srgb, #e05263 20%, #1b1a18)', svg: STATE.orphanLeftoversList[2]?.iconSvg },
       orphan_parallels: { bg: 'color-mix(in srgb, #d99b26 20%, #1b1a18)', svg: STATE.orphanLeftoversList[3]?.iconSvg }
     };
-    STATE.orphanLeftoversList = scanRowsWithFailures((payload.orphanLeftoversList || [])
+    STATE.orphanLeftoversList = scanRowsWithFailures(preserveBackgroundSelections((payload.orphanLeftoversList || [])
       .map(o => ({
         ...o,
         iconBg: iconLookup[o.id]?.bg || 'color-mix(in srgb, #d99b26 18%, #1b1a18)',
         iconSvg: iconLookup[o.id]?.svg || '<svg viewBox="0 0 64 64" width="30" height="30" fill="none"><rect x="14" y="14" width="36" height="36" rx="8" fill="#fff" fill-opacity="0.9"/><path d="M24 28H40M24 36H34" stroke="#b45309" stroke-width="3" stroke-linecap="round"/></svg>'
-      })), STATE.orphanLeftoversList);
+      })), STATE.orphanLeftoversList));
     STATE.selectedOrphanIdx = 0;
   }
   if (payload.appsList === null || Array.isArray(payload.appsList)) {
@@ -3758,16 +3759,16 @@ window.onNativeRealScanComplete = function(payload) {
     STATE.treemap2D = payload.treemap2D;
   }
   if (payload.cleanGroups === null || Array.isArray(payload.cleanGroups)) {
-    STATE.cleanGroups = scanRowsWithFailures(payload.cleanGroups || [], STATE.cleanGroups);
+    STATE.cleanGroups = scanRowsWithFailures(preserveBackgroundSelections(payload.cleanGroups || [], STATE.cleanGroups));
   }
   if (payload.aiMoonBands === null || Array.isArray(payload.aiMoonBands)) {
-    STATE.aiMoonBands = scanRowsWithFailures(payload.aiMoonBands || [], STATE.aiMoonBands);
+    STATE.aiMoonBands = scanRowsWithFailures(preserveBackgroundSelections(payload.aiMoonBands || [], STATE.aiMoonBands));
   }
   if (payload.purgeItems === null || Array.isArray(payload.purgeItems)) {
-    STATE.purgeItems = scanRowsWithFailures(payload.purgeItems || [], STATE.purgeItems);
+    STATE.purgeItems = scanRowsWithFailures(preserveBackgroundSelections(payload.purgeItems || [], STATE.purgeItems));
   }
   if (payload.installerFiles === null || Array.isArray(payload.installerFiles)) {
-    STATE.installerFiles = scanRowsWithFailures(payload.installerFiles || [], STATE.installerFiles);
+    STATE.installerFiles = scanRowsWithFailures(preserveBackgroundSelections(payload.installerFiles || [], STATE.installerFiles));
   }
 
   reconcileAfterScan();
@@ -5047,7 +5048,7 @@ function selectRecommended(mod) {
 const ageLabel = t => String(t || '').replace(/(\d+)\s*[–-]\s*\1(?!\d)/, '$1');
 
 // 扫描中或尚无结果时隐藏计数，避免把「还没结果」显示成 (0)。
-const tabCount = n => STATE.scanRunning || (!STATE.scanCompleted && !n) ? '' : ' (' + n + ')';
+const tabCount = n => (STATE.scanRunning && !STATE.scanBackground) || (!STATE.scanCompleted && !n) ? '' : ' (' + n + ')';
 
 function updateSidebarBadges() {
   const cleanGb = STATE.cleanGroups.filter(g => g.checked).reduce((s, g) => s + selectedSizeGb(g), 0);
@@ -5188,6 +5189,29 @@ function scanRowsWithFailures(rows) {
     }
     return row;
   });
+}
+function preserveBackgroundSelections(nextRows, prevRows) {
+  if (!STATE.scanBackground) return nextRows;
+  // Build and installer ids are positional; their paths survive a re-sort.
+  const key = row => {
+    const path = row.path && normalizeComparePath(row.path);
+    return Array.isArray(row.subpaths) ? row.id || path : path || row.id;
+  };
+  const previous = new Map(prevRows.map(row => [key(row), row]));
+  nextRows.forEach(row => {
+    const old = key(row) && previous.get(key(row));
+    if (row.tier === 'protected') row.checked = false;
+    else if (old && !Array.isArray(row.subpaths)) row.checked = old.checked;
+    if (!Array.isArray(row.subpaths)) return;
+    const paths = new Map((old?.subpaths || []).filter(sp => sp.path).map(sp => [normalizeComparePath(sp.path), sp]));
+    row.subpaths.forEach(sp => {
+      const prior = sp.path && paths.get(normalizeComparePath(sp.path));
+      if (row.tier === 'protected' || sp.tier === 'protected') sp.checked = false;
+      else if (prior) sp.checked = prior.checked;
+    });
+    if (old) row.checked = selectedSubpaths(row).length > 0;
+  });
+  return nextRows;
 }
 function selectCleanRow(idx) { STATE.selectedCleanIdx = idx; renderModule(); }
 function toggleCleanCheck(idx, ev) {
@@ -8656,25 +8680,29 @@ document.addEventListener('keydown', (e) => {
   const hasBridge = () => !!nativePost();
   let scanning = false, scanTimer = null;
   const endScan = () => { scanning = false; STATE.scanRunning = false; clearTimeout(scanTimer); };
-  const beginScan = () => {
+  const beginScan = (isBackground = false) => {
     if (scanning) return;
+    const silent = !!(isBackground && STATE.scanCompleted && !refreshing);
     scanning = true;
     STATE.scanRunning = true;
+    STATE.scanBackground = silent;
     // 移入废纸篓后的自动重扫只是后台刷新：列表已按回执更新，可以继续操作；用户手动重扫仍要等新结果。
-    STATE.scanRefresh = STATE.scanCompleted && refreshing;
+    STATE.scanRefresh = silent || STATE.scanCompleted && refreshing;
     STATE.appsScanReady = !!STATE.scanRefresh;
-    editedAppSelections.clear();
-    STATE.scanCompleted = false;
+    if (!silent) {
+      editedAppSelections.clear();
+      STATE.scanCompleted = false;
+    }
     clearTimeout(scanTimer);
     if (!STATE.scanRefresh) scanTimer = setTimeout(() => showToast(t('本机扫描仍在进行，目录较多时需要更久。现有结果仅供查看，请等待回执。')), 20000);
   };
-  window.onNativeRealScanStarted = function () { noteNativeScanStarted(); beginScan(); updateSidebarBadges(); renderModule(); renderMenuBarTrayContent(); };
+  window.onNativeRealScanStarted = function (opts) { noteNativeScanStarted(); beginScan(!!(opts && opts.background)); updateSidebarBadges(); renderModule(); renderMenuBarTrayContent(); };
 
   function listPlaceholder() {
     const refreshingList = refreshing && !STATE.searchQuery && STATE.module !== 'analyze';
-    if (scanning || refreshingList || STATE.module === 'analyze' && STATE.analyzeLoading) {
+    if ((scanning && !STATE.scanBackground) || refreshingList || STATE.module === 'analyze' && STATE.analyzeLoading) {
       const row = '<div class="skel-row"><span class="skel skel-dot"></span><div style="flex:1;min-width:0;"><span class="skel skel-line" style="width:46%"></span><span class="skel skel-line" style="width:68%;height:8px"></span></div><span class="skel skel-size"></span></div>';
-      return '<div role="status" aria-label="' + (scanning ? t('正在扫描') : refreshingList ? t('正在刷新扫描结果') : t('正在扫描')) + '">' + row.repeat(6) + '</div>';
+      return '<div role="status" aria-label="' + (scanning && !STATE.scanBackground ? t('正在扫描') : refreshingList ? t('正在刷新扫描结果') : t('正在扫描')) + '">' + row.repeat(6) + '</div>';
     }
     let icon = 'search', title, desc, label, act;
     if (STATE.module === 'analyze' && (STATE.drillStack || []).length) {
@@ -8739,14 +8767,14 @@ document.addEventListener('keydown', (e) => {
       pbt.textContent = busyTrash() ? t('正在移入废纸篓') : pendingTrashRequests.size ? t('等待回执') : refreshEmpty ? t('正在刷新扫描结果') : needsScan && !scanning ? t('开始扫描') : t('预览所选');
       const ready = (appsPage ? softwareAppsUsable() : scanResultsUsable()) && (STATE.scanCompleted || items.length > 0);
       pbtn.disabled = scanning && !ready || pendingTrashRequests.size > 0 || refreshEmpty || (!needsScan && (!ready || !eligible));
-      if (!items.length || !['clean', 'ai_moon'].includes(STATE.module)) document.getElementById('heroHeadline').textContent = scanning && (!STATE.scanCompleted || !items.length) && !(appsPage && STATE.appsScanReady) ? t('正在扫描本机目录') : items.length ? t('选择项目，先看影响再处理') : STATE.module === 'ai_moon' && STATE.aiExcludedRoots.length ? t('已识别 AI 缓存被保护排除，未计入候选') : STATE.module === 'clean' && STATE.cleanExcludedRoots.length ? t('部分扫描目录被保护排除，未计入候选') : warningHeadline(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? t('本次扫描未发现候选项') : t('正在等待本机扫描'));
+      if (!items.length || !['clean', 'ai_moon'].includes(STATE.module)) document.getElementById('heroHeadline').textContent = scanning && !STATE.scanBackground && (!STATE.scanCompleted || !items.length) && !(appsPage && STATE.appsScanReady) ? t('正在扫描本机目录') : items.length ? t('选择项目，先看影响再处理') : STATE.module === 'ai_moon' && STATE.aiExcludedRoots.length ? t('已识别 AI 缓存被保护排除，未计入候选') : STATE.module === 'clean' && STATE.cleanExcludedRoots.length ? t('部分扫描目录被保护排除，未计入候选') : warningHeadline(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? t('本次扫描未发现候选项') : t('正在等待本机扫描'));
     } else {
       pbtn.disabled = STATE.module === 'optimize' && (optimizeBusy() || !optimizeSelectedIds().length);
       pbt.textContent = STATE.module === 'optimize' ? STATE.optimize.running ? t('正在维护') : t('执行所选') : STATE.module === 'analyze' ? STATE.analyzeLoading ? t('取消扫描') : t('重新扫描') : STATE.module === 'status' ? t('刷新状态') : t('复制记录');
     }
     if (STATE.module === 'software' && STATE.softwarePanelMode === 'slim') {
       pbt.textContent = SLIM.applying ? t('等待回执') : t('预览瘦身所选');
-      pbtn.disabled = scanning || SLIM.loading || !!SLIM.applying || !slimSelected().length;
+      pbtn.disabled = (scanning && !STATE.scanBackground) || SLIM.loading || !!SLIM.applying || !slimSelected().length;
       document.getElementById('heroHeadline').textContent = slimHeadline();
     }
     const rescan = document.getElementById('btnRescanText');
@@ -8757,8 +8785,8 @@ document.addEventListener('keydown', (e) => {
     rescan.closest('button').classList.toggle('busy', scanning);
     rescan.closest('button').setAttribute('aria-busy', scanning ? 'true' : 'false');
     rescan.closest('button').hidden = ['analyze', 'history', 'status', 'optimize'].includes(STATE.module);
-    stage.setAttribute('aria-busy', scanning || refreshing || pendingTrashRequests.size > 0 || STATE.module === 'analyze' && STATE.analyzeLoading ? 'true' : 'false');
-    document.getElementById('scanSourceBadge').textContent = scanning ? t('正在读取本机') : refreshing ? t('正在刷新扫描结果') : warningBadge(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? STATE.module === 'ai_moon' ? t('本地 AI 目录审查 · 不等于 CLI 清理') : t('本机扫描已返回') : t('等待本机数据'));
+    stage.setAttribute('aria-busy', (scanning && !STATE.scanBackground) || refreshing || pendingTrashRequests.size > 0 || STATE.module === 'analyze' && STATE.analyzeLoading ? 'true' : 'false');
+    document.getElementById('scanSourceBadge').textContent = scanning ? (STATE.scanBackground ? t('正在后台更新') : t('正在读取本机')) : refreshing ? t('正在刷新扫描结果') : warningBadge(warningSummary(moduleWarnings)) || (STATE.scanCompleted ? STATE.module === 'ai_moon' ? t('本地 AI 目录审查 · 不等于 CLI 清理') : t('本机扫描已返回') : t('等待本机数据'));
     // 历史页没有本机扫描，不显示扫描来源。
     document.getElementById('scanSourceBadge').parentElement.hidden = STATE.module === 'history';
     if (STATE.module === 'analyze') {
@@ -8796,7 +8824,7 @@ document.addEventListener('keydown', (e) => {
       const hint = document.createElement('div');
       hint.className = 'panel-blank';
       // 扫描中还没有可选的项：用骨架占位，而不是让人去「选择左侧任一项」。
-      if (scanning) {
+      if (scanning && !STATE.scanBackground) {
         hint.setAttribute('role', 'status');
         hint.setAttribute('aria-label', t('正在扫描'));
         hint.setAttribute('data-inspector-scanning', '');
@@ -8808,7 +8836,7 @@ document.addEventListener('keydown', (e) => {
     stage.querySelectorAll('.list-body').forEach(n => {
       if (n.textContent.trim() === '' && !n.querySelector('svg,img,input,.skel-row')) n.innerHTML = listPlaceholder();
     });
-    if (scanning || refreshing && STATE.module !== 'analyze' && !STATE.searchQuery) stage.querySelectorAll('.scan-empty').forEach(card => { card.innerHTML = listPlaceholder(); });
+    if ((scanning && !STATE.scanBackground) || refreshing && STATE.module !== 'analyze' && !STATE.searchQuery) stage.querySelectorAll('.scan-empty').forEach(card => { card.innerHTML = listPlaceholder(); });
     stage.querySelectorAll('.master-detail-grid').forEach(grid => {
       const first = grid.querySelector('.panel-card');
       const hasInstallers = STATE.module === 'purge' && STATE.installerFiles.some(matchesSearch);
@@ -8869,7 +8897,10 @@ document.addEventListener('keydown', (e) => {
   window.onNativeRealScanComplete = function (payload) {
     if (!payload) return;
     endScan();
-    return prevDone.apply(this, arguments);
+    const result = prevDone.apply(this, arguments);
+    STATE.scanRefresh = false;
+    STATE.scanBackground = false;
+    return result;
   };
 
   // Theme: follow the system by default, with remembered light and dark overrides.
