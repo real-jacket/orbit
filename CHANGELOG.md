@@ -1,5 +1,22 @@
 # 更新日志
 
+## 0.3.43
+
+### 优化
+
+- **同步 Mole V1.75–V1.78 安全边界与清理规则**：
+  - **高危数据硬保护与规则收紧**：从默认清理移除 `Library/Suggestions/*`、`com.apple.mediaanalysisd` 与 `~/.wget-hsts`，硬保护 `com.apple.mediaanalysisd`、`*com.apple.visualintelligence*`、`SiriEntityCache`、`Library/Suggestions` 与系统设置共享文件列表（含父目录整体保护）；收紧 `~/.kube/cache`（仅 `discovery`/`http`）、`~/.sonar`（仅 `.sonar/cache`）、`~/.oh-my-zsh/cache`（保留 `completions/`）与 `~/Library/Caches/Homebrew`（仅清 `downloads` 并保护 `api/`）；新增 `cua-driver`、`docker-secrets-engine`、`org.zellij-contributors.zellij`、`Coursier`、`pdm/{packages,plugins}`、`mbx`、`Dew/Accounts`、`ms-playwright-go`、`.grok/sessions` 硬保护，以及 `~/Library/Caches` 浅层 UNIX domain socket 检测与 `CARGO_HOME`/`RUSTUP_HOME` 重定向保护。
+  - **共享白名单互操作与通配符升级**：兼容 Mole format 2 的 `DS_STORE` 哨兵（不再误告警或被清理告警误删），新增默认条目 `~/Library/Caches/tlrc` 与安全条目 `pdm/{packages*,plugins*}`；统一将旧默认 `ms-playwright*` 收窄为 `ms-playwright`；通配符匹配升级为按路径段匹配（`*` 不跨 `/`、支持 `**` 与转义、同时保护父目录与后代路径、字符类段保持精确大小写）；写盘改为解析软链终点并保留权限的原子替换。
+  - **运行守卫与缓存覆盖扩展**：`SingletonLock` 升级为 `Application Support` 1–3 层嵌套检查并支持 `--user-data-dir=` 全命令行兜底与非反向域名缓存目录镜像检查（含 `BraveSoftware`）；补齐 TypeScript、Rustup、Corepack、mise、Dew、Chromium 进程守卫；新增 Obsidian、Figma `DesktopProfile/*` 与 `com.figma.agent`、Notion `Partitions/*`、Playwright MCP 空闲 profile 5 个缓存叶子、PDM 安全子缓存、Cursor 内嵌 `cursor-agent` 旧版本/worker 日志与 6 类缺失 Electron 缓存；Chromium `Service Worker/CacheStorage` 按 `index.txt` 保护常用在线工具与协作站点。
+  - **构建清理（`purge`）加固**：新增用户 `~/Library/LaunchAgents/*.plist` 原生 XML 指纹快照保护其直接引用和所属项目运行时构建产物；收紧裸 `CACHEDIR.TAG` 判定（须含 Cargo / SwiftPM 声明）；保护顶层含 `go.mod`/`Cargo.toml` 等源码清单的同名目录；排除家目录同步盘与指向云盘的软链；`node_modules` 忽略 `.vitest-cache` 且 `.DS_Store` 不再刷新旧产物活跃时间。
+  - **应用卸载、瘦身与系统加速加固**：收紧数据目录前缀匹配并过滤其他已安装应用的精确 bundle ID（含 `Containers` 与 `Preferences/ByHost`）；符号链接 `.app` 去重覆盖列表、共享保护与元数据索引；为浏览器资料/`WebKit`/`HTTPStorages`/`Cookies`、虚拟机、游戏与共享容器增加默认不勾选 holdback，卸载客户端时保护 `Application Support/Steam`；补齐 `com.bitdefender.vpn` 官方卸载器拦截、瘦身 `hasForeignFile` 后置、`UninstallReceipt.systemExtensions` 只读残留提示及 `bundle_resolver` 对 `licensingV[0-9]+.helper` 的支持；`plutil -lint` 严格限定 exit status 1 并改用二分拆分，修复 `brokenSharedLists` 对 `ApplicationRecentDocuments` 的过滤与受保护损坏项报告。
+- **AI 程序版本已卸载放行与启动器明细**：当 AI CLI 启动器已不存在且宿主工具已卸载、无活跃进程占用时，残留程序版本自动从「受保护」放开为「需确认 · 已卸载」（可移入废纸篓并还原）；受保护版本文案明确展示命中的具体启动器或版本标记路径（如 `~/.local/bin/claude`）。
+
+### 修复
+
+- 修复 GUI 应用环境下 `convertPlistToXML` 裸调用 `plutil` 导致二进制 `Info.plist` 读取失败并使 `ownerAbsent` 误判已卸载工具仍处于安装状态的问题（改用绝对路径 `/usr/bin/plutil`）。
+- 修复 `aiVersionSpecs` 检查在命中路径前提前调用 `relax` 造成的扫描期 I/O 放大、`lsof` stderr 权限错误导致的 fail-open，以及白名单非 ASCII 大写段折叠不一致等边界缺陷，并补齐中英文国际化条目、Go 单元测试、竞态校验与 WebKit 回归校验。
+
 ## 0.3.42
 
 ### 优化
